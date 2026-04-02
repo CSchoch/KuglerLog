@@ -19,6 +19,8 @@ type
     i_Telegrammtyp : integer;
     b_Visible : Boolean;
     EntryType : TEntryTypeSet;
+    s_Added_Fmt : string;    // pre-formatted dt_Added for filter hot-path
+    s_DateTime_Fmt : string; // pre-formatted dt_Date_Time for filter hot-path
   end;
 
 function VSTHAdd(AVST : TCustomVirtualStringTree; ARecord : TTreeData; Checked : boolean; ANode :
@@ -59,7 +61,7 @@ begin
   begin
     AVST.HasChildren[ANode] := True;
   end;
-  result := AVST.AddChild(ANode); // Name nicht vorhanden -> füge neuen Node hinzu
+  result := AVST.AddChild(ANode); // Name nicht vorhanden -> fï¿½ge neuen Node hinzu
   SubData := AVST.GetNodeData(result); // Daten holen
   AVST.ValidateNode(result, false);
   SubData^ := ARecord; // Daten setzen

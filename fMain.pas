@@ -141,10 +141,15 @@ begin
   Data.EntryType := [];
   Include(Data.EntryType, App);
   Include(Data.EntryType, Error);
+  Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
+  Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
   CheckNodeVisibility(Node);
-  i := cSearch.Items.IndexOf(cSearch.Text);
-  SearchCallback(vstMain, Node, @i, Dummy);
+  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
+  begin
+    i := cSearch.Items.IndexOf(cSearch.Text);
+    SearchCallback(vstMain, Node, @i, Dummy);
+  end;
   if E is EIdException then
   begin
     if DebugCom <> nil then
@@ -342,10 +347,15 @@ begin
   begin
     Include(Data.EntryType, Error);
   end;
+  Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
+  Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
   CheckNodeVisibility(Node);
-  i := cSearch.Items.IndexOf(cSearch.Text);
-  SearchCallback(vstMain, Node, @i, Dummy);
+  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
+  begin
+    i := cSearch.Items.IndexOf(cSearch.Text);
+    SearchCallback(vstMain, Node, @i, Dummy);
+  end;
 end;
 
 procedure TMainForm.DebugComText(dt_Time : TDateTime; s_Text : string; i_Telegrammtyp : Integer; i_Datatyp : Integer;
@@ -367,10 +377,20 @@ begin
   begin
     Include(Data.EntryType, Error);
   end;
+  Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
+  case Data.i_Telegrammtyp of
+    1 : Data.s_DateTime_Fmt := FormatDateTime('hh:nn:ss:zzz', Data.dt_Date_Time);
+    2, 3 : Data.s_DateTime_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Date_Time);
+  else
+    Data.s_DateTime_Fmt := '';
+  end;
   Node := VSTHAdd(vstMain, Data, false);
   CheckNodeVisibility(Node);
-  i := cSearch.Items.IndexOf(cSearch.Text);
-  SearchCallback(vstMain, Node, @i, Dummy);
+  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
+  begin
+    i := cSearch.Items.IndexOf(cSearch.Text);
+    SearchCallback(vstMain, Node, @i, Dummy);
+  end;
 {$IFDEF DEBUG}
   OutputDebugString(PChar(Data.s_Data));
 {$ENDIF}
@@ -386,10 +406,15 @@ begin
   begin
     Data.s_Text := Data.s_Text + '[' + ByteToHex(by_Binary[i]) + ']';
   end;
+  Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
+  Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
   CheckNodeVisibility(Node);
-  i := cSearch.Items.IndexOf(cSearch.Text);
-  SearchCallback(vstMain, Node, @i, Dummy);
+  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
+  begin
+    i := cSearch.Items.IndexOf(cSearch.Text);
+    SearchCallback(vstMain, Node, @i, Dummy);
+  end;
 {$IFDEF DEBUG}
   OutputDebugString(PChar(Data.s_Text));
 {$ENDIF}
@@ -430,7 +455,7 @@ begin
   end;
   if Binary in AEntryType then
   begin
-    Result := Result + 'Binär, ';
+    Result := Result + 'Binï¿½r, ';
   end;
   if Error in AEntryType then
   begin
@@ -447,21 +472,11 @@ var
   function SearchAll : Boolean;
   begin
     try
-      Result := AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Added), eSearch.Text) or
+      Result := AnsiContainsText(NodeData.s_Added_Fmt, eSearch.Text) or
         AnsiContainsText(NodeData.s_Text, eSearch.Text) or AnsiContainsText(EntryTypesToString(NodeData.EntryType),
         eSearch.Text);
-      case NodeData.i_Telegrammtyp of
-        0 :
-          ;
-        1 :
-          Result := Result or AnsiContainsText(FormatDateTime('hh:nn:ss:zzz', NodeData.dt_Date_Time), eSearch.Text);
-        2 :
-          Result := Result or AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Date_Time),
-            eSearch.Text);
-        3 :
-          Result := Result or AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Date_Time),
-            eSearch.Text);
-      end;
+      if (NodeData.i_Telegrammtyp >= 1) and (NodeData.s_DateTime_Fmt <> '') then
+        Result := Result or AnsiContainsText(NodeData.s_DateTime_Fmt, eSearch.Text);
     except
       Result := false;
     end;
@@ -476,18 +491,9 @@ begin
       0 :
         Visible := SearchAll;
       1 :
-        Visible := AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Added), eSearch.Text);
+        Visible := AnsiContainsText(NodeData.s_Added_Fmt, eSearch.Text);
       2 :
-        case NodeData.i_Telegrammtyp of
-          0 :
-            Visible := false;
-          1 :
-            Visible := AnsiContainsText(FormatDateTime('hh:nn:ss:zzz', NodeData.dt_Date_Time), eSearch.Text);
-          2 :
-            Visible := AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Date_Time), eSearch.Text);
-          3 :
-            Visible := AnsiContainsText(FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', NodeData.dt_Date_Time), eSearch.Text);
-        end;
+        Visible := (NodeData.s_DateTime_Fmt <> '') and AnsiContainsText(NodeData.s_DateTime_Fmt, eSearch.Text);
       3 :
         Visible := AnsiContainsText(NodeData.s_Text, eSearch.Text);
       4 :
@@ -520,7 +526,12 @@ begin
       begin
         Tag := 1;
       end;
-      vstMain.IterateSubtree(nil, SearchCallback, @i);
+      vstMain.BeginUpdate;
+      try
+        vstMain.IterateSubtree(nil, SearchCallback, @i);
+      finally
+        vstMain.EndUpdate;
+      end;
     end;
   end;
   tSearchDelay.Enabled := false;
@@ -576,12 +587,12 @@ var
   bConnect : Boolean;
   sDecoderFilename : string;
 const
-  sMESSAGE : PChar = 'Mögliche Parameter:' + #13#10 + '-IP gefolgt von einem Leerzeichen und der IP-Addresse' + #13#10 +
+  sMESSAGE : PChar = 'Mï¿½gliche Parameter:' + #13#10 + '-IP gefolgt von einem Leerzeichen und der IP-Addresse' + #13#10 +
     '-Port gefolgt von einem Leerzeichen und dem Port' + #13#10 +
-    '-Path gefolgt von einem Leerzeichen und dem Pfad für das Logfile' + #13#10 +
+    '-Path gefolgt von einem Leerzeichen und dem Pfad fï¿½r das Logfile' + #13#10 +
     '-AutoConnect Automatisches verbinden nach dem Programmstart' + #13#10 +
-    '-Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel' + #13#10 +
-    '-Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript' + #13#10 +
+    '-Name gefolgt von einem Leerzeichen und dem zusï¿½tzlichen Programmtitel' + #13#10 +
+    '-Decoder gefolgt von einem Leerzeichen und dem Pfad fï¿½r das Decoderscript' + #13#10 +
     '-FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien';
 
 begin
@@ -702,13 +713,24 @@ end;
 procedure TMainForm.meVSTClick(Sender : TObject);
 var
   Node : PVirtualNode;
+  i : Integer;
 begin
   (Sender as TMenuItem).Checked := not (Sender as TMenuItem).Checked;
-  Node := vstMain.GetFirst();
-  while Node <> nil do
-  begin
-    CheckNodeVisibility(Node);
-    Node := vstMain.GetNext(Node);
+  vstMain.BeginUpdate;
+  try
+    Node := vstMain.GetFirst();
+    while Node <> nil do
+    begin
+      CheckNodeVisibility(Node);
+      Node := vstMain.GetNext(Node);
+    end;
+    if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
+    begin
+      i := cSearch.Items.IndexOf(cSearch.Text);
+      vstMain.IterateSubtree(nil, SearchCallback, @i);
+    end;
+  finally
+    vstMain.EndUpdate;
   end;
 end;
 
