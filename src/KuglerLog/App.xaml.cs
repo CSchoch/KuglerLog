@@ -1,0 +1,47 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Data;
+using KuglerLog.ViewModels;
+using KuglerLog.Views;
+
+namespace KuglerLog;
+
+public partial class App : Application
+{
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var args = AppArgs.Parse(e.Args);
+        var vm   = new MainViewModel();
+        vm.ApplyArgs(args);
+
+        var win = new MainWindow(vm);
+        if (!string.IsNullOrEmpty(args.WindowTitle))
+            win.Title = $"Kugler Log – {args.WindowTitle}";
+
+        win.Show();
+    }
+}
+
+// ── Inline value converters ───────────────────────────────────────────────────
+
+/// <summary>Inverts a boolean (used to disable IP/Port while connected).</summary>
+public sealed class InvertBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type t, object p, CultureInfo c) =>
+        value is bool b && !b;
+
+    public object ConvertBack(object value, Type t, object p, CultureInfo c) =>
+        value is bool b && !b;
+}
+
+/// <summary>Converts a SearchScope enum value to/from a ComboBox SelectedIndex.</summary>
+public sealed class EnumToIntConverter : IValueConverter
+{
+    public object Convert(object value, Type t, object p, CultureInfo c) =>
+        (int)value;
+
+    public object ConvertBack(object value, Type t, object p, CultureInfo c) =>
+        (SearchScope)(int)value;
+}

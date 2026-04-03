@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "dgSpecHash": "mp/TiuZILiQ=",
+  "success": true,
+  "projectFilePath": "/home/user/KuglerLog/src/KuglerLog/KuglerLog.csproj",
+  "expectedPackageFiles": [
+    "/root/.nuget/packages/communitytoolkit.mvvm/8.4.2/communitytoolkit.mvvm.8.4.2.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.codeanalysis.analyzers/3.11.0/microsoft.codeanalysis.analyzers.3.11.0.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.codeanalysis.common/4.14.0/microsoft.codeanalysis.common.4.14.0.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.codeanalysis.csharp/4.14.0/microsoft.codeanalysis.csharp.4.14.0.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.codeanalysis.csharp.scripting/4.14.0/microsoft.codeanalysis.csharp.scripting.4.14.0.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.codeanalysis.scripting.common/4.14.0/microsoft.codeanalysis.scripting.common.4.14.0.nupkg.sha512",
+    "/root/.nuget/packages/microsoft.windowsdesktop.app.ref/10.0.4/microsoft.windowsdesktop.app.ref.10.0.4.nupkg.sha512"
+  ],
+  "logs": []
+}

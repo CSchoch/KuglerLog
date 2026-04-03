@@ -1,0 +1,140 @@
+using System.Text;
+
+namespace KuglerLog.Helpers;
+
+/// <summary>
+/// Byte array helpers replacing Indy's BytesToLongInt / BytesToShort / BytesToString.
+/// All multi-byte values are little-endian as per the PLC protocol.
+/// </summary>
+public static class ByteHelper
+{
+    // ── Integer decoders ────────────────────────────────────────────────────
+
+    public static int ReadInt32LE(byte[] buf, int offset) =>
+        buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24);
+
+    public static short ReadInt16LE(byte[] buf, int offset) =>
+        (short)(buf[offset] | (buf[offset + 1] << 8));
+
+    public static ushort ReadUInt16LE(byte[] buf, int offset) =>
+        (ushort)(buf[offset] | (buf[offset + 1] << 8));
+
+    public static uint ReadUInt32LE(byte[] buf, int offset) =>
+        (uint)(buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24));
+
+    public static long ReadInt64LE(byte[] buf, int offset) =>
+        (long)buf[offset]
+        | ((long)buf[offset + 1] << 8)
+        | ((long)buf[offset + 2] << 16)
+        | ((long)buf[offset + 3] << 24)
+        | ((long)buf[offset + 4] << 32)
+        | ((long)buf[offset + 5] << 40)
+        | ((long)buf[offset + 6] << 48)
+        | ((long)buf[offset + 7] << 56);
+
+    // ── Float decoders ───────────────────────────────────────────────────────
+
+    public static float ReadSingleLE(byte[] buf, int offset)
+    {
+        Span<byte> span = buf.AsSpan(offset, 4);
+        return BitConverter.ToSingle(span);
+    }
+
+    public static double ReadDoubleLE(byte[] buf, int offset)
+    {
+        Span<byte> span = buf.AsSpan(offset, 8);
+        return BitConverter.ToDouble(span);
+    }
+
+    // ── String decoder ───────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Reads a null-terminated or fixed-length string from the buffer.
+    /// The PLC sends strings in Windows-1252 (codepage 1252) encoding.
+    /// </summary>
+    public static string ReadString(byte[] buf, int offset, int length)
+    {
+        // Find null terminator within the fixed-length field
+        int end = offset;
+        int limit = offset + length;
+        while (end < limit && buf[end] != 0) end++;
+
+        return Encoding.GetEncoding(1252).GetString(buf, offset, end - offset);
+    }
+
+    // ── Script helper functions (exposed to Roslyn decoder scripts) ──────────
+
+    // These mirror the Delphi PaxCompiler helper functions available in .kld scripts.
+
+    public static bool GetBool(byte[] data, int index) => data[index] != 0;
+
+    public static byte GetByte(byte[] data, int index) => data[index];
+    public static sbyte GetSint(byte[] data, int index) => (sbyte)data[index];
+
+    public static ushort GetWord(byte[] data, int index) => ReadUInt16LE(data, index);
+    public static short GetInt(byte[] data, int index) => ReadInt16LE(data, index);
+
+    public static uint GetDWord(byte[] data, int index) => ReadUInt32LE(data, index);
+    public static int GetDInt(byte[] data, int index) => ReadInt32LE(data, index);
+
+    /// <summary>UINT — unsigned 16-bit</summary>
+    public static ushort GetUInt(byte[] data, int index) => ReadUInt16LE(data, index);
+    /// <summary>UDINT — unsigned 32-bit</summary>
+    public static uint GetUDInt(byte[] data, int index) => ReadUInt32LE(data, index);
+
+    public static float GetReal(byte[] data, int index) => ReadSingleLE(data, index);
+    public static double GetLReal(byte[] data, int index) => ReadDoubleLE(data, index);
+
+    /// <summary>
+    /// Siemens DATE_AND_TIME: 4-byte date (days since 1992-01-01) + 4-byte time (ms since midnight).
+    /// Epoch: 1991-12-31 (Delphi: Dec 31, 1991).
+    /// </summary>
+    public static DateTime GetDateTime(byte[] data, int index)
+    {
+        var epoch = new DateTime(1991, 12, 31);
+        int days = ReadInt32LE(data, index);
+        int ms   = ReadInt32LE(data, index + 4);
+        return epoch.AddDays(days).AddMilliseconds(ms);
+    }
+
+    /// <summary>DATE: 4-byte days since 1991-12-31</summary>
+    public static DateTime GetDate(byte[] data, int index)
+    {
+        var epoch = new DateTime(1991, 12, 31);
+        int days = ReadInt32LE(data, index);
+        return epoch.AddDays(days);
+    }
+
+    /// <summary>TIME_OF_DAY: 4-byte milliseconds since midnight</summary>
+    public static DateTime GetTimeOfDay(byte[] data, int index)
+    {
+        int ms = ReadInt32LE(data, index);
+        return DateTime.Today.AddMilliseconds(ms);
+    }
+
+    /// <summary>Fixed-length string from PLC data</summary>
+    public static string GetString(byte[] data, int index, int length) =>
+        ReadString(data, index, length);
+
+    /// <summary>
+    /// Converts Simotion TIME value (unsigned 32-bit milliseconds) to human-readable string.
+    /// Format: Xd Xh Xm Xs Xms
+    /// </summary>
+    public static string SimotionTimeToString(uint ms)
+    {
+        uint remaining = ms;
+        uint d = remaining / 86_400_000; remaining %= 86_400_000;
+        uint h = remaining / 3_600_000;  remaining %= 3_600_000;
+        uint m = remaining / 60_000;     remaining %= 60_000;
+        uint s = remaining / 1_000;      remaining %= 1_000;
+        uint msec = remaining;
+
+        var parts = new List<string>(5);
+        if (d > 0)   parts.Add($"{d}d");
+        if (h > 0)   parts.Add($"{h}h");
+        if (m > 0)   parts.Add($"{m}m");
+        if (s > 0)   parts.Add($"{s}s");
+        parts.Add($"{msec}ms");
+        return string.Join(" ", parts);
+    }
+}
