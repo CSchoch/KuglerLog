@@ -20,7 +20,6 @@ namespace KuglerLog.Services;
 public sealed class DecoderScriptService
 {
     private ScriptRunner<string>? _runner;
-    private string _lastScriptText = "";
 
     public string LastCompileError { get; private set; } = "";
     public bool IsCompiled => _runner is not null;
@@ -57,9 +56,7 @@ public sealed class DecoderScriptService
                 options,
                 globalsType: typeof(DecoderGlobals));
 
-            var compiled = script.CreateDelegate();
-            _runner = compiled;
-            _lastScriptText = scriptText;
+            _runner = script.CreateDelegate();
             return true;
         }
         catch (CompilationErrorException ex)

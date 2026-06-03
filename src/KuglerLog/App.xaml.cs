@@ -45,3 +45,23 @@ public sealed class EnumToIntConverter : IValueConverter
     public object ConvertBack(object value, Type t, object p, CultureInfo c) =>
         (SearchScope)(int)value;
 }
+
+/// <summary>
+/// Freezable proxy that inherits DataContext from the visual tree.
+/// Used to pass the ViewModel into ContextMenu, which lives outside the visual tree.
+/// Usage: &lt;local:BindingProxy x:Key="Proxy" Data="{Binding}"/&gt;
+/// Then in ContextMenu: IsChecked="{Binding Data.SomeProp, Source={StaticResource Proxy}}"
+/// </summary>
+public sealed class BindingProxy : Freezable
+{
+    protected override Freezable CreateInstanceCore() => new BindingProxy();
+
+    public static readonly DependencyProperty DataProperty =
+        DependencyProperty.Register(nameof(Data), typeof(object), typeof(BindingProxy));
+
+    public object? Data
+    {
+        get => GetValue(DataProperty);
+        set => SetValue(DataProperty, value);
+    }
+}

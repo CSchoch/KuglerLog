@@ -21,14 +21,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
 {
     // ── Services ──────────────────────────────────────────────────────────────
 
-    private readonly TcpDebugConnection _tcp    = new();
-    private readonly CsvExportService   _csv    = new();
+    private readonly TcpDebugConnection _tcp     = new();
+    private readonly CsvExportService   _csv     = new();
     private readonly DecoderScriptService _decoder = new();
 
     // ── Master data (all entries, never filtered) ─────────────────────────────
 
-    private readonly List<LogEntry> _allEntries = new();
-    private readonly object _allEntriesLock = new();
+    // Accessed only from the UI thread (all mutations go through Dispatcher.InvokeAsync),
+    // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
+    private readonly List<LogEntry> _allEntries     = new();
+    private readonly object         _allEntriesLock = new();
 
     // ── Bound collections ─────────────────────────────────────────────────────
 
@@ -52,6 +54,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _port = 5000;
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private string _statusText = "Nicht verbunden";
+
+    /// <summary>Computed label for the connect/disconnect toggle button.</summary>
+    public string ConnectLabel => IsConnected ? "Trennen" : "Verbinden";
 
     // ── UI options ────────────────────────────────────────────────────────────
 
@@ -98,40 +103,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Property change hooks ─────────────────────────────────────────────────
 
+    partial void OnIsConnectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ConnectLabel));
+    }
+
     partial void OnSearchTextChanged(string value)
     {
         _searchDebounceTimer.Stop();
         _searchDebounceTimer.Start();
     }
 
-    partial void OnSearchScopeChanged(SearchScope value)
-    {
-        _ = ApplyFilterAsync();
-    }
+    partial void OnSearchScopeChanged(SearchScope value)   => _ = ApplyFilterAsync();
+    partial void OnFilterControllerChanged(bool value)     => _ = ApplyFilterAsync();
+    partial void OnFilterBinaryChanged(bool value)         => _ = ApplyFilterAsync();
+    partial void OnFilterAppChanged(bool value)            => _ = ApplyFilterAsync();
+    partial void OnFilterErrorChanged(bool value)          => _ = ApplyFilterAsync();
 
-    partial void OnFilterControllerChanged(bool value) => _ = ApplyFilterAsync();
-    partial void OnFilterBinaryChanged(bool value)     => _ = ApplyFilterAsync();
-    partial void OnFilterAppChanged(bool value)        => _ = ApplyFilterAsync();
-    partial void OnFilterErrorChanged(bool value)      => _ = ApplyFilterAsync();
-
-    partial void OnLogFilePathChanged(string value)
-    {
-        _csv.LogFilePath = value;
-    }
+    partial void OnLogFilePathChanged(string value) => _csv.LogFilePath = value;
 
     partial void OnShowDateChanged(bool value)
     {
         _tcp.SetShowDate(value);
-        // Rebuild formatted strings for existing entries
-        lock (_allEntriesLock)
+        // Rebuild pre-formatted strings for all existing entries
+        for (int i = 0; i < _allEntries.Count; i++)
         {
-            for (int i = 0; i < _allEntries.Count; i++)
-            {
-                var e = _allEntries[i];
-                _allEntries[i] = LogEntry.Create(
-                    e.Added, e.DeviceTime, e.Text, e.Data,
-                    e.TelegramType, e.EntryType, value);
-            }
+            var e = _allEntries[i];
+            _allEntries[i] = LogEntry.Create(e.Added, e.DeviceTime, e.Text, e.Data,
+                                              e.TelegramType, e.EntryType, value);
         }
         _ = ApplyFilterAsync();
     }
@@ -170,27 +169,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnEntryReceived(object? sender, LogEntry entry)
     {
-        // This may be called from background task — marshal to UI thread
+        // May be called from a background task — marshal to UI thread
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
+            // Single lock covers both Add and the memory guard to avoid TOCTOU
             lock (_allEntriesLock)
-                _allEntries.Add(entry);
-
-            // Memory guard: 500k entries max
-            if (_allEntries.Count > 500_000)
             {
-                lock (_allEntriesLock)
+                _allEntries.Add(entry);
+                if (_allEntries.Count > 500_000)
                     _allEntries.RemoveRange(0, 50_000);
             }
 
-            // Write to CSV
             _csv.Write(entry);
 
-            // If no active search/filter, append directly for O(1) add
             if (IsEntryVisible(entry))
-            {
                 FilteredEntries.Add(entry);
-            }
         });
     }
 
@@ -205,8 +198,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         string decoded = await _decoder.ExecuteAsync(e.DataType, e.Data);
         if (string.IsNullOrEmpty(decoded)) return;
 
-        // Update entry in-place in _allEntries is not possible (immutable record),
-        // so we find and replace. Entry count is bounded to 500k.
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
             lock (_allEntriesLock)
@@ -214,18 +205,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 int idx = _allEntries.IndexOf(e.Entry);
                 if (idx >= 0)
                 {
-                    var updated = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
+                    _allEntries[idx] = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
                         e.Entry.Text, decoded, e.Entry.TelegramType, e.Entry.EntryType, ShowDate);
-                    _allEntries[idx] = updated;
                 }
             }
-            // Refresh visible list
             int visIdx = FilteredEntries.IndexOf(e.Entry);
             if (visIdx >= 0)
             {
-                var updated = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
+                FilteredEntries[visIdx] = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
                     e.Entry.Text, decoded, e.Entry.TelegramType, e.Entry.EntryType, ShowDate);
-                FilteredEntries[visIdx] = updated;
             }
         });
     }
@@ -234,13 +222,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private bool IsEntryVisible(LogEntry e)
     {
-        // Type filter
         if (e.EntryType.HasFlag(EntryType.Controller) && !FilterController) return false;
         if (e.EntryType.HasFlag(EntryType.Binary)     && !FilterBinary)     return false;
         if (e.EntryType.HasFlag(EntryType.App)        && !FilterApp)        return false;
         if (e.EntryType.HasFlag(EntryType.Error)      && !FilterError)      return false;
 
-        // Search text
         string search = SearchText;
         if (string.IsNullOrEmpty(search)) return true;
 
@@ -258,7 +244,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ApplyFilterAsync()
     {
-        // Cancel any in-progress filter
         _filterCts?.Cancel();
         _filterCts = new CancellationTokenSource();
         var token = _filterCts.Token;
@@ -267,7 +252,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
             snapshot = new List<LogEntry>(_allEntries);
 
-        // Run filter on thread pool
         List<LogEntry>? filtered = null;
         try
         {
@@ -284,7 +268,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) { return; }
 
-        // Swap on UI thread in bulk (one CollectionChanged Reset instead of N Adds)
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
             FilteredEntries.Clear();
@@ -294,12 +277,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Import ────────────────────────────────────────────────────────────────
 
-    public void ImportXml(string filePath)
+    public async Task ImportXmlAsync(string filePath)
     {
-        var entries = XmlImportService.Import(filePath, ShowDate);
+        // Parse off the UI thread — XML files can be large
+        var entries = await Task.Run(() => XmlImportService.Import(filePath, ShowDate));
         lock (_allEntriesLock)
             _allEntries.AddRange(entries);
-        _ = ApplyFilterAsync();
+        await ApplyFilterAsync();
     }
 
     // ── Decoder ───────────────────────────────────────────────────────────────
@@ -355,9 +339,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         long used      = GC.GetTotalMemory(false);
         if (available > 0 && used > available / 2)
-        {
             Application.Current?.Dispatcher.InvokeAsync(ExportAndClear);
-        }
     }
 
     private void OnAutoSaveCheck(object? sender, EventArgs e)
@@ -374,18 +356,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void ApplyArgs(AppArgs args)
     {
-        if (!string.IsNullOrEmpty(args.Ip))           IpAddress   = args.Ip;
-        if (args.Port.HasValue)                       Port        = args.Port.Value;
-        if (!string.IsNullOrEmpty(args.Path))         LogFilePath = args.Path;
-        if (args.FileCount.HasValue)                  _csv.MaxFileCount = args.FileCount.Value;
-        if (!string.IsNullOrEmpty(args.DecoderPath))  _ = LoadAndCompileDecoderAsync(args.DecoderPath);
-        if (args.AutoConnect)                         _ = ToggleConnectAsync();
+        if (!string.IsNullOrEmpty(args.Ip))          IpAddress         = args.Ip;
+        if (args.Port.HasValue)                      Port              = args.Port.Value;
+        if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
+        if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
+        if (!string.IsNullOrEmpty(args.DecoderPath)) _ = LoadAndCompileDecoderAsync(args.DecoderPath);
+        if (args.AutoConnect)                        _ = ToggleConnectAsync();
     }
 
     // ── IDisposable ───────────────────────────────────────────────────────────
 
     public void Dispose()
     {
+        _searchDebounceTimer.Stop();
+        _autoSaveTimer.Stop();
         _tcp.Dispose();
         _csv.Dispose();
         _memoryCheckTimer.Dispose();
@@ -411,13 +395,13 @@ public sealed class AppArgs
         {
             switch (args[i].ToLowerInvariant())
             {
-                case "-ip"          when i + 1 < args.Length: result.Ip           = args[++i]; break;
-                case "-port"        when i + 1 < args.Length: result.Port         = int.TryParse(args[++i], out int p) ? p : null; break;
-                case "-path"        when i + 1 < args.Length: result.Path         = args[++i]; break;
-                case "-name"        when i + 1 < args.Length: result.WindowTitle  = args[++i]; break;
-                case "-decoder"     when i + 1 < args.Length: result.DecoderPath  = args[++i]; break;
-                case "-filecount"   when i + 1 < args.Length: result.FileCount    = int.TryParse(args[++i], out int f) ? f : null; break;
-                case "-autoconnect":                           result.AutoConnect  = true; break;
+                case "-ip"        when i + 1 < args.Length: result.Ip          = args[++i]; break;
+                case "-port"      when i + 1 < args.Length: result.Port        = int.TryParse(args[++i], out int p) ? p : null; break;
+                case "-path"      when i + 1 < args.Length: result.Path        = args[++i]; break;
+                case "-name"      when i + 1 < args.Length: result.WindowTitle = args[++i]; break;
+                case "-decoder"   when i + 1 < args.Length: result.DecoderPath = args[++i]; break;
+                case "-filecount" when i + 1 < args.Length: result.FileCount   = int.TryParse(args[++i], out int f) ? f : null; break;
+                case "-autoconnect":                         result.AutoConnect = true; break;
             }
         }
         return result;

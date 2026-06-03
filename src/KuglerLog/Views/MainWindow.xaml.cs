@@ -63,6 +63,6 @@ public partial class MainWindow : Window
             Multiselect = false
         };
         if (ofd.ShowDialog(this) != true) return;
-        _vm.ImportXml(ofd.FileName);
+        _ = _vm.ImportXmlAsync(ofd.FileName);
     }
 }

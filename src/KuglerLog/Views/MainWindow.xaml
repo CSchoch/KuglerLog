@@ -2,12 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:KuglerLog.ViewModels"
+        xmlns:local="clr-namespace:KuglerLog"
         Title="Kugler Log"
         Width="740" Height="380" MinWidth="560" MinHeight="280"
         WindowStartupLocation="CenterScreen">
 
     <Window.Resources>
-        <!-- Type filter checkbox style for context menu -->
+        <!-- BindingProxy: exposes DataContext to ContextMenu (which lives outside the visual tree) -->
+        <local:BindingProxy x:Key="Proxy" Data="{Binding}"/>
+
         <Style x:Key="FilterMenuItem" TargetType="MenuItem">
             <Setter Property="IsCheckable" Value="True"/>
         </Style>
@@ -36,9 +39,9 @@
                          Width="55" VerticalAlignment="Center"
                          IsEnabled="{Binding IsConnected, Converter={StaticResource InvertBoolConverter}}"/>
 
-                <!-- Connect toggle -->
+                <!-- Connect toggle: IsChecked is OneWay — only the Command changes state -->
                 <ToggleButton Content="{Binding ConnectLabel}"
-                              IsChecked="{Binding IsConnected}"
+                              IsChecked="{Binding IsConnected, Mode=OneWay}"
                               Command="{Binding ToggleConnectCommand}"
                               Width="90" VerticalAlignment="Center" Margin="4,0"/>
 
@@ -98,19 +101,19 @@
                 </GridView>
             </ListView.View>
 
-            <!-- Context menu -->
+            <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
                 <ContextMenu>
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
-                              IsChecked="{Binding FilterController}"/>
+                              IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
-                              IsChecked="{Binding FilterApp}"/>
+                              IsChecked="{Binding Data.FilterApp, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Binär"     Style="{StaticResource FilterMenuItem}"
-                              IsChecked="{Binding FilterBinary}"/>
+                              IsChecked="{Binding Data.FilterBinary, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Fehler"    Style="{StaticResource FilterMenuItem}"
-                              IsChecked="{Binding FilterError}"/>
+                              IsChecked="{Binding Data.FilterError, Source={StaticResource Proxy}}"/>
                     <Separator/>
-                    <MenuItem Header="Decoder…"  Click="MiDecoder_Click"/>
+                    <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
                     <MenuItem Header="Importieren…" Click="MiImport_Click"/>
                 </ContextMenu>
             </ListView.ContextMenu>
