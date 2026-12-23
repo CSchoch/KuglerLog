@@ -41,6 +41,8 @@ public sealed class TcpDebugConnection : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _connectionTask;
 
+    private const int MaxBusyMs = 50; // longest time without a break for the window
+
     // Last telegrams handled. The PLC resends them unchanged when an ACK got lost, possibly after
     // a reconnect, so this is kept across connections.
     private const int RecentTelegramCount = 32; // twice the largest send window
@@ -198,6 +200,7 @@ public sealed class TcpDebugConnection : IDisposable
     {
         var headerBuf = new byte[HEADER_SIZE];
         var singleByte = new byte[1];
+        long busySince = Environment.TickCount64;
         while (!token.IsCancellationRequested)
         {
             // ── Step 1: sync to next STX byte ──────────────────────────
@@ -259,6 +262,14 @@ public sealed class TcpDebugConnection : IDisposable
             }
 
             await SendAckAsync(seq, telegramType, token);
+
+            // This runs on the UI thread, and reading does not wait while data is already there.
+            // Without a break the window would freeze until the PLC stops sending.
+            if (Environment.TickCount64 - busySince > MaxBusyMs)
+            {
+                await Task.Delay(1, token);
+                busySince = Environment.TickCount64;
+            }
         }
     }
 
