@@ -294,6 +294,16 @@ public sealed class TcpDebugConnection : IDisposable
         }
     }
 
+    /// <summary>80-byte message text without spaces and control characters around it.</summary>
+    private static string ReadText(byte[] p, int offset)
+    {
+        string text = ByteHelper.ReadString(p, offset, 80);
+        int start = 0, end = text.Length;
+        while (start < end && text[start] <= ' ') start++;
+        while (end > start && text[end - 1] <= ' ') end--;
+        return text[start..end];
+    }
+
     // A PLC that sends zero has no time; the entry then shows none, as in Delphi
     private static DateTime TimeOfDay(int ms) =>
         ms == 0 ? DateTime.MinValue : DateTime.Today.AddMilliseconds(ms);
@@ -305,7 +315,7 @@ public sealed class TcpDebugConnection : IDisposable
     private LogEntry ParseType01(byte[] p)
     {
         int timeMs  = ByteHelper.ReadInt32BE(p, 0);
-        string text = ByteHelper.ReadString(p, 5, 80);
+        string text = ReadText(p, 5);
         return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 1, EntryType.Controller, _showDate);
     }
 
@@ -314,7 +324,7 @@ public sealed class TcpDebugConnection : IDisposable
     {
         int timeMs  = ByteHelper.ReadInt32LE(p, 0);
         int dateVal = ByteHelper.ReadInt32LE(p, 5);
-        string text = ByteHelper.ReadString(p, 10, 80);
+        string text = ReadText(p, 10);
         var devTime = DateAndTime(dateVal, timeMs);
         return LogEntry.Create(DateTime.Now, devTime, text, "", 2, EntryType.Controller, _showDate);
     }
@@ -328,7 +338,7 @@ public sealed class TcpDebugConnection : IDisposable
     {
         int timeMs     = ByteHelper.ReadInt32LE(p, 0);
         int dateVal    = ByteHelper.ReadInt32LE(p, 5);
-        string text    = ByteHelper.ReadString(p, 10, 80);
+        string text    = ReadText(p, 10);
         short dtype    = ByteHelper.ReadInt16LE(p, 91);
         byte[] binData = p.AsSpan(94, 1355).ToArray();
 
@@ -343,7 +353,7 @@ public sealed class TcpDebugConnection : IDisposable
     private LogEntry ParseType04(byte[] p)
     {
         int timeMs  = ByteHelper.ReadInt32BE(p, 0);
-        string text = ByteHelper.ReadString(p, 5, 80);
+        string text = ReadText(p, 5);
         return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 4, EntryType.Controller, _showDate);
     }
 
