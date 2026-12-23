@@ -35,8 +35,8 @@ public static class XmlImportService
     private enum ParseState { Idle, InDataArray, InStruct, InByteArray }
 
     /// <summary>
-    /// Reads an export file. Data records are turned into text by the decoder; raw hex is the
-    /// fallback. Runs the decoder on the calling thread, only the file is read in the background.
+    /// Reads an export file. Data records are turned into text by the decoder.
+    /// Runs the decoder on the calling thread, only the file is read in the background.
     /// </summary>
     public static async Task<List<LogEntry>> ImportAsync(
         string filePath, bool showDate, Func<int, byte[], Task<string>> decoder)
@@ -188,11 +188,8 @@ public static class XmlImportService
     {
         string data = "";
         if (rec.DataType == 1) // E_DATA; other records have no data
-        {
             data = await decoder(rec.BinaryDataType, rec.BinaryData);
-            if (string.IsNullOrEmpty(data))
-                data = LogEntry.ToHex(rec.BinaryData.AsSpan(0, (int)Math.Min(rec.DataSize, DATA_SIZE)));
-        }
+
         return LogEntry.Create(DateTime.Now, rec.Date.Date + rec.TimeOfDay, rec.Description, data,
                                2, EntryType.Controller, showDate);
     }

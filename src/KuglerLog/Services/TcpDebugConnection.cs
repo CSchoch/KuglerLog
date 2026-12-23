@@ -55,7 +55,7 @@ public sealed class TcpDebugConnection : IDisposable
 
     /// <summary>
     /// Turns the payload of a type 03 telegram into display text. Awaited before the entry is
-    /// raised, so the entry already carries the decoded text. Empty result = show raw hex.
+    /// raised, so the entry already carries the decoded text.
     /// </summary>
     public Func<int, byte[], Task<string>>? DataDecoder { get; set; }
 
@@ -315,7 +315,8 @@ public sealed class TcpDebugConnection : IDisposable
 
     /// <summary>
     /// Type 03: like Type02 + 2-byte dataType + 1355-byte binary data.
-    /// The binary data is formatted by <see cref="DataDecoder"/>, with raw hex as fallback.
+    /// The binary data is formatted by <see cref="DataDecoder"/>. Without decoded text it stays
+    /// empty, as in Delphi; the bytes are in the raw entry.
     /// </summary>
     private async Task<LogEntry> ParseType03Async(byte[] p)
     {
@@ -328,7 +329,6 @@ public sealed class TcpDebugConnection : IDisposable
         var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
 
         string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
-        if (string.IsNullOrEmpty(data)) data = LogEntry.ToHex(binData);
 
         return LogEntry.Create(DateTime.Now, devTime, text, data, 3, EntryType.Controller, _showDate);
     }
