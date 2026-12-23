@@ -210,10 +210,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Writes pending entries in order. Returns false if some are still pending.</summary>
     private bool SaveUnsaved()
     {
-        while (_unsaved.TryPeek(out var entry))
+        while (_unsaved.Count > 0)
         {
-            if (!_csv.Write(entry)) return false;
-            _unsaved.Dequeue();
+            var part = _unsaved.Take(1000).ToList(); // limits the memory for the text
+            if (!_csv.Write(part)) return false;
+            for (int i = 0; i < part.Count; i++) _unsaved.Dequeue();
         }
         return true;
     }
@@ -239,7 +240,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, text.ReplaceLineEndings(" "), details, 0,
                                  isError ? EntryType.App | EntryType.Error : EntryType.App, ShowDate));
 
-    private void AddEntry(LogEntry entry)
+    private void AddEntry(LogEntry entry) => AddEntries([entry]);
+
+    /// <summary>Adds entries and saves them together, which is much faster for an import.</summary>
+    private void AddEntries(IReadOnlyList<LogEntry> entries)
+    {
+        foreach (var entry in entries)
+            if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
+        bool saved = SaveUnsaved();
+        while (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
+
+        foreach (var entry in entries) ShowEntry(entry);
+        ReportSaveState(saved);
+    }
+
+    private void ShowEntry(LogEntry entry)
     {
         bool trimmed = false;
         // Single lock covers both Add and the memory guard to avoid TOCTOU
@@ -253,17 +268,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
-        bool saved = SaveUnsaved();
-        if (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
-
         _arrivedWhileFiltering?.Add(entry);
         if (CurrentFilter().Matches(entry))
             FilteredEntries.Add(entry);
 
         if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
-
-        ReportSaveState(saved);
     }
 
     /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>
@@ -334,7 +343,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 var entries = await XmlImportService.ImportAsync(path, ShowDate, _decoder.ExecuteAsync);
                 if (entries.Count == 0) throw new InvalidDataException("Die Datei enthält keine Protokolleinträge");
-                foreach (var entry in entries) AddEntry(entry);
+                AddEntries(entries);
             }
             catch (Exception ex)
             {
@@ -470,7 +479,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             catch (Exception ex) { AddMessage($"USB-Export auf {drive}: fehlgeschlagen: {FileErrorText.Describe(ex)}", isError: true); }
         }
         SaveUnsaved();
-        _csv.Dispose();
         _memoryCheckTimer.Dispose();
         _filterCts?.Dispose();
     }

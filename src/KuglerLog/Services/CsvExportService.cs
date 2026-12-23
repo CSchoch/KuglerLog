@@ -11,28 +11,18 @@ namespace KuglerLog.Services;
 ///   added;deviceTime;text[;data line 1;data line 2;...]
 /// Rolling: rotate when file exceeds MaxFileSizeBytes. Keep MaxFileCount files.
 /// </summary>
-public sealed class CsvExportService : IDisposable
+public sealed class CsvExportService
 {
     public const long MaxFileSizeBytes = 500L * 1024 * 1024; // 500 MB
 
     private string _logFilePath = "";
     private int _maxFileCount = 4;
-    private StreamWriter? _writer;
     private readonly object _lock = new();
 
     public string LogFilePath
     {
         get => _logFilePath;
-        set
-        {
-            lock (_lock)
-            {
-                if (_logFilePath == value) return;
-                _logFilePath = value;
-                // Opened by the next Write, so setting a path never creates a file or throws
-                CloseWriter();
-            }
-        }
+        set { lock (_lock) _logFilePath = value; }
     }
 
     public int MaxFileCount
@@ -43,55 +33,105 @@ public sealed class CsvExportService : IDisposable
 
     // ── Write ─────────────────────────────────────────────────────────────────
 
-    /// <summary>Reason why the last write failed.</summary>
+    /// <summary>Reason why the last write failed; empty if it worked.</summary>
     public string LastError { get; private set; } = "";
 
-    /// <summary>Appends one entry. Returns false if it could not be written.</summary>
-    public bool Write(LogEntry entry)
+    /// <summary>
+    /// Appends entries. The file is open only while writing, so other programs and a second
+    /// KuglerLog can use it too. Returns false if the entries could not be written.
+    /// </summary>
+    public bool Write(IEnumerable<LogEntry> entries)
     {
-        if (string.IsNullOrEmpty(_logFilePath))
-        {
-            LastError = "Kein Dateiname angegeben";
-            return false;
-        }
-
         lock (_lock)
         {
+            if (string.IsNullOrEmpty(_logFilePath))
+            {
+                LastError = "Kein Dateiname angegeben";
+                return false;
+            }
             try
             {
-                EnsureWriter();
-                RotateIfNeeded();
-
-                _writer!.Write(FormatLine(entry));
-                _writer.Flush();
+                Append(entries);
+                LastError = "";
                 return true;
             }
             catch (Exception ex)
             {
-                // Reset writer on failure so next call retries
-                CloseWriter();
                 LastError = FileErrorText.Describe(ex);
                 return false;
             }
         }
     }
 
+    /// <summary>Appends one line per entry. After an error the file has its old content again.</summary>
+    private void Append(IEnumerable<LogEntry> entries)
+    {
+        string? dir = Path.GetDirectoryName(_logFilePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        RotateIfNeeded();
+
+        using var stream = OpenLogFile();
+        var encoding = DetectEncoding(stream);
+        long oldLength = stream.Seek(0, SeekOrigin.End);
+
+        var text = new StringBuilder();
+        foreach (var entry in entries) text.Append(FormatLine(entry));
+        try
+        {
+            if (oldLength == 0) stream.Write(encoding.GetPreamble());
+            stream.Write(encoding.GetBytes(text.ToString()));
+            stream.Flush();
+        }
+        catch
+        {
+            stream.SetLength(oldLength); // no half lines, the entries are written again later
+            throw;
+        }
+    }
+
+    /// <summary>Opens the file, waiting briefly if another KuglerLog is writing to it right now.</summary>
+    private FileStream OpenLogFile()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(_logFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
+                                      bufferSize: 0);
+            }
+            // No waiting after an earlier failure, so a file that stays locked does not slow down the program
+            catch (IOException ex) when (FileErrorText.IsInUse(ex) && LastError == "" && attempt < 5)
+            {
+                Thread.Sleep(20);
+            }
+        }
+    }
+
+    /// <summary>
+    /// UTF-8 for new files. The Delphi version wrote UTF-16 without a byte order mark; such a
+    /// file is continued in UTF-16, because mixed encodings would make it unreadable.
+    /// </summary>
+    private static Encoding DetectEncoding(FileStream stream)
+    {
+        Span<byte> start = stackalloc byte[2];
+        if (stream.ReadAtLeast(start, 2, throwOnEndOfStream: false) < 2) return Encoding.UTF8;
+
+        // Every line starts with a digit or ';', so in UTF-16 the second byte is zero
+        bool isUtf16 = start[1] == 0 || (start[0] == 0xFF && start[1] == 0xFE);
+        return isUtf16 ? new UnicodeEncoding(bigEndian: false, byteOrderMark: false) : Encoding.UTF8;
+    }
+
     // ── Rotation ──────────────────────────────────────────────────────────────
 
     private void RotateIfNeeded()
     {
-        if (string.IsNullOrEmpty(_logFilePath)) return;
-
         var fi = new FileInfo(_logFilePath);
         if (!fi.Exists || fi.Length < MaxFileSizeBytes) return;
-
-        _writer?.Dispose(); _writer = null;
 
         if (_maxFileCount == 1)
         {
             // Only one file is kept, so it starts again from empty
             File.Delete(_logFilePath);
-            ReopenWriter();
             return;
         }
 
@@ -113,55 +153,6 @@ public sealed class CsvExportService : IDisposable
             string dst = Path.Combine(dir, $"{name}_{i + 1}{ext}");
             if (File.Exists(src)) File.Move(src, dst);
         }
-
-        ReopenWriter();
-    }
-
-    // ── Writer lifecycle ──────────────────────────────────────────────────────
-
-    private void EnsureWriter()
-    {
-        if (_writer is not null) return;
-        ReopenWriter();
-    }
-
-    private void CloseWriter()
-    {
-        // Dispose flushes again, which throws if the disk is full or the drive is gone
-        try { _writer?.Dispose(); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"CSV close error: {ex.Message}"); }
-        _writer = null;
-    }
-
-    private void ReopenWriter()
-    {
-        _writer?.Dispose(); _writer = null;
-        if (string.IsNullOrEmpty(_logFilePath)) return;
-
-        string? dir = Path.GetDirectoryName(_logFilePath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-        _writer = new StreamWriter(
-            new FileStream(_logFilePath, FileMode.Append, FileAccess.Write, FileShare.Read),
-            DetectEncoding(_logFilePath),
-            bufferSize: 4096);
-    }
-
-    /// <summary>
-    /// UTF-8 for new files. The Delphi version wrote UTF-16 without a byte order mark; such a
-    /// file is continued in UTF-16, because mixed encodings would make it unreadable.
-    /// </summary>
-    private static Encoding DetectEncoding(string path)
-    {
-        if (!File.Exists(path)) return Encoding.UTF8;
-
-        Span<byte> start = stackalloc byte[2];
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        if (stream.ReadAtLeast(start, 2, throwOnEndOfStream: false) < 2) return Encoding.UTF8;
-
-        // Every line starts with a digit or ';', so in UTF-16 the second byte is zero
-        bool isUtf16 = start[1] == 0 || (start[0] == 0xFF && start[1] == 0xFE);
-        return isUtf16 ? new UnicodeEncoding(bigEndian: false, byteOrderMark: false) : Encoding.UTF8;
     }
 
     // ── USB copy ──────────────────────────────────────────────────────────────
@@ -196,7 +187,12 @@ public sealed class CsvExportService : IDisposable
         // FAT drives store times in steps of 2 seconds
         if (to.Exists && to.Length == from.Length
             && (to.LastWriteTimeUtc - from.LastWriteTimeUtc).Duration() <= TimeSpan.FromSeconds(2)) return;
-        from.CopyTo(target, overwrite: true);
+
+        // Unlike CopyTo, this lets new entries be written to the log file during the copy
+        using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var output = new FileStream(target, FileMode.Create, FileAccess.Write))
+            input.CopyTo(output);
+        File.SetLastWriteTimeUtc(target, from.LastWriteTimeUtc);
     }
 
     // ── Default path ─────────────────────────────────────────────────────────
@@ -205,13 +201,6 @@ public sealed class CsvExportService : IDisposable
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             "KuglerLog", "Log.txt");
-
-    // ── IDisposable ───────────────────────────────────────────────────────────
-
-    public void Dispose()
-    {
-        lock (_lock) CloseWriter();
-    }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
