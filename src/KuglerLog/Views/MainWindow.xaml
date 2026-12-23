@@ -47,14 +47,11 @@
 
                 <Separator/>
 
+                <!-- Explicit default style: otherwise the ToolBar draws the box as a flat button -->
                 <CheckBox Content="Datum"
+                          Style="{StaticResource {x:Type CheckBox}}"
                           IsChecked="{Binding ShowDate}"
-                          VerticalAlignment="Center" Margin="4,0">
-                    <!-- An explicit style stops the ToolBar from drawing the box as a flat button -->
-                    <CheckBox.Style>
-                        <Style TargetType="CheckBox"/>
-                    </CheckBox.Style>
-                </CheckBox>
+                          VerticalAlignment="Center" Margin="4,0"/>
 
                 <Separator/>
 
