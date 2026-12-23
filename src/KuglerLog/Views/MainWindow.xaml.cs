@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     // The menus take the focus from the list while they are open, but still belong to it
     private bool _menuHoldsFocus;
     private bool _focusListOnReturn;
+    private bool _focusIsNew; // no key pressed since the list got the focus
 
     private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || _menuHoldsFocus;
 
@@ -83,7 +84,11 @@ public partial class MainWindow : Window
 
     private void LvLog_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (lvLog.IsKeyboardFocusWithin) return;
+        if (lvLog.IsKeyboardFocusWithin)
+        {
+            _focusIsNew = true;
+            return;
+        }
         if (lvLog.ContextMenu.IsOpen || columnMenu.IsOpen) _menuHoldsFocus = true;
         else _scrolledUp = false; // the next new entry scrolls to the end
     }
@@ -162,6 +167,13 @@ public partial class MainWindow : Window
 
     private void LvLog_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown)
+        {
+            // The focus may be on the list or on another row, for example after a menu or a filter
+            if (_focusIsNew || Keyboard.FocusedElement == lvLog) FocusSelectedEntry();
+            _focusIsNew = false;
+        }
+
         if (_jumpText == "") return;
         if (e.Key == Key.Space) JumpTo(_jumpText + " "); // the list would select with it
         else if (e.Key == Key.Back) JumpTo(_jumpText[..^1]);
@@ -185,10 +197,16 @@ public partial class MainWindow : Window
         if (index < 0) return;
         lvLog.SelectedIndex = index;
         lvLog.UpdateLayout(); // the bar takes its space from the list
+        FocusSelectedEntry();
+    }
+
+    /// <summary>Shows the selected entry and gives it the focus, so the arrow keys start from it.</summary>
+    private void FocusSelectedEntry()
+    {
+        if (lvLog.SelectedIndex < 0) return;
         lvLog.ScrollIntoView(lvLog.SelectedItem);
         lvLog.UpdateLayout();
-        // Arrow keys continue from the entry that was found
-        (lvLog.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem)?.Focus();
+        (lvLog.ItemContainerGenerator.ContainerFromIndex(lvLog.SelectedIndex) as ListViewItem)?.Focus();
     }
 
     // ── Hide and show columns (right click on the header) ─────────────────────
