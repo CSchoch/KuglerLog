@@ -95,6 +95,26 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
+    // ── Log file ──────────────────────────────────────────────────────────────
+
+    private void BtLogFile_Click(object sender, RoutedEventArgs e)
+    {
+        var sfd = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter          = "Log Dateien (*.txt)|*.txt|Alle Dateien (*.*)|*.*",
+            DefaultExt      = ".txt",
+            Title           = "Logdatei auswählen",
+            OverwritePrompt = false // an existing file is continued, not overwritten
+        };
+        string? dir = System.IO.Path.GetDirectoryName(_vm.LogFilePath);
+        if (System.IO.Directory.Exists(dir))
+        {
+            sfd.InitialDirectory = dir;
+            sfd.FileName = System.IO.Path.GetFileName(_vm.LogFilePath);
+        }
+        if (sfd.ShowDialog(this) == true) _vm.LogFilePath = sfd.FileName;
+    }
+
     // ── Context menu handlers ─────────────────────────────────────────────────
 
     private void MiDecoder_Click(object sender, RoutedEventArgs e)

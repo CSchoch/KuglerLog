@@ -133,6 +133,8 @@
             <!-- Log file path -->
             <DockPanel Grid.Column="0">
                 <Label Content="Protokolldatei:" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                <Button Content="…" DockPanel.Dock="Right" Width="24" Margin="2,2,0,2"
+                        ToolTip="Logdatei auswählen" Click="BtLogFile_Click"/>
                 <TextBox Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
                          VerticalAlignment="Center"
                          ToolTip="{Binding LogFilePath}"/>
