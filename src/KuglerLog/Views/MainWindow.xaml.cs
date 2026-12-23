@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using KuglerLog.Models;
@@ -29,6 +30,8 @@ public partial class MainWindow : Window
             {
                 if (e.PropertyName == nameof(GridViewColumn.ActualWidth)) FitTextColumn();
             };
+
+        _jumpTimeout.Tick += (_, _) => JumpTo("");
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -89,6 +92,49 @@ public partial class MainWindow : Window
             _scrollPending = false;
             if (_followNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
         });
+    }
+
+    // ── Typing in the list jumps to an entry ──────────────────────────────────
+
+    // Two seconds without a key start a new search text, as in the Delphi version
+    private readonly DispatcherTimer _jumpTimeout = new() { Interval = TimeSpan.FromSeconds(2) };
+    private string _jumpText = "";
+
+    private void LvLog_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (e.Text.Length == 0 || char.IsControl(e.Text[0])) return;
+        JumpTo(_jumpText + e.Text);
+        e.Handled = true;
+    }
+
+    private void LvLog_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_jumpText == "") return;
+        if (e.Key == Key.Space) JumpTo(_jumpText + " "); // the list would select with it
+        else if (e.Key == Key.Back) JumpTo(_jumpText[..^1]);
+        else if (e.Key == Key.Escape) JumpTo("");
+        else return;
+        e.Handled = true;
+    }
+
+    private void JumpTo(string typed)
+    {
+        // The first character looks for the next entry, more characters may stay on the current one
+        int start = lvLog.SelectedIndex + (_jumpText == "" ? 1 : 0);
+        _jumpText = typed;
+        _jumpTimeout.Stop();
+        jumpBar.Visibility = typed == "" ? Visibility.Collapsed : Visibility.Visible;
+        if (typed == "") return;
+        _jumpTimeout.Start();
+
+        int index = EntryJump.Find(_vm.FilteredEntries, typed, _vm.SearchScope, Math.Max(0, start));
+        tbJump.Text = index >= 0 ? typed : $"{typed}  (nicht gefunden)";
+        if (index < 0) return;
+        lvLog.SelectedIndex = index;
+        lvLog.ScrollIntoView(lvLog.SelectedItem);
+        // Arrow keys continue from the entry that was found
+        lvLog.UpdateLayout();
+        (lvLog.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem)?.Focus();
     }
 
     // ── Column width ──────────────────────────────────────────────────────────

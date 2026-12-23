@@ -85,6 +85,9 @@
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Extended"
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
+                  IsTextSearchEnabled="False"
+                  PreviewTextInput="LvLog_PreviewTextInput"
+                  PreviewKeyDown="LvLog_PreviewKeyDown"
                   SelectionChanged="LvLog_SelectionChanged"
                   SizeChanged="LvLog_SizeChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">
@@ -124,6 +127,15 @@
                 </ContextMenu>
             </ListView.ContextMenu>
         </ListView>
+
+        <!-- Shows what was typed in the list to jump to an entry -->
+        <Border x:Name="jumpBar" Grid.Row="1" VerticalAlignment="Bottom" Visibility="Collapsed"
+                Background="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="1" Padding="6,3">
+            <TextBlock x:Name="tbJump"
+                       Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+        </Border>
 
         <!-- ── Bottom bar ──────────────────────────────────────────────── -->
         <Grid Grid.Row="2" Margin="4,2">

@@ -9,6 +9,35 @@ public enum SearchScope
     Type = 4
 }
 
+/// <summary>Finds entries by the first characters of a column, for typing in the list.</summary>
+public static class EntryJump
+{
+    /// <summary>Index of the next match from "start" on, continuing at the top; -1 if there is none.</summary>
+    public static int Find(IReadOnlyList<LogEntry> entries, string typed, SearchScope scope, int start)
+    {
+        // Letters can't start a time, so formatting all times is only needed for digits
+        bool canBeTime = typed.Length > 0 && char.IsDigit(typed[0]);
+        for (int n = 0; n < entries.Count; n++)
+        {
+            int i = (start + n) % entries.Count;
+            if (StartsWith(entries[i])) return i;
+        }
+        return -1;
+
+        bool StartsWith(LogEntry e) => scope switch
+        {
+            SearchScope.Added => canBeTime && Match(e.AddedFull),
+            SearchScope.Time  => canBeTime && Match(e.DeviceTimeFull),
+            SearchScope.Text  => Match(e.Text),
+            SearchScope.Type  => Match(e.EntryTypeLabel),
+            _ => Match(e.Text) || Match(e.EntryTypeLabel)
+                 || (canBeTime && (Match(e.AddedFull) || Match(e.DeviceTimeFull)))
+        };
+
+        bool Match(string text) => text.StartsWith(typed, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 /// <summary>Filter settings at one moment, so a running filter is not affected by later changes.</summary>
 public sealed record EntryFilter(
     bool Controller, bool Binary, bool App, bool Error, string Search, SearchScope Scope)
