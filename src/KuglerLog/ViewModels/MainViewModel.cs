@@ -79,6 +79,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private string _decoderPath = "";
 
+    /// <summary>Text of the decoder editor while it is closed; null until it was opened once.</summary>
+    public string? DecoderEditorText { get; set; }
+
     // ── Scheduled operations ──────────────────────────────────────────────────
 
     private readonly System.Timers.Timer _memoryCheckTimer;

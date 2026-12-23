@@ -1,26 +1,30 @@
 using System.IO;
 using System.Windows;
 using KuglerLog.Services;
+using KuglerLog.ViewModels;
 
 namespace KuglerLog.Views;
 
 public partial class DecoderEditorWindow : Window
 {
+    private readonly MainViewModel _vm;
     private readonly DecoderScriptService _decoder;
 
-    public DecoderEditorWindow(DecoderScriptService decoder)
+    public DecoderEditorWindow(MainViewModel vm)
     {
         InitializeComponent();
-        _decoder = decoder;
-        codeEditor.Text = DecoderScriptService.DefaultScript;
+        _vm      = vm;
+        _decoder = vm.Decoder;
+        codeEditor.Text = vm.DecoderEditorText ?? DecoderScriptService.DefaultScript;
         Loaded += OnLoaded;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        string? path = GetCurrentPath();
-        if (path is not null && File.Exists(path))
-            codeEditor.Text = await DecoderScriptService.LoadScriptAsync(path);
+        // Later openings continue with the text of the last one, so no changes are lost
+        if (_vm.DecoderEditorText is null && File.Exists(_vm.DecoderPath))
+            codeEditor.Text = await DecoderScriptService.LoadScriptAsync(_vm.DecoderPath);
+        Closed += (_, _) => _vm.DecoderEditorText = codeEditor.Text;
     }
 
     private async void BtCompile_Click(object sender, RoutedEventArgs e)
@@ -59,12 +63,5 @@ public partial class DecoderEditorWindow : Window
         codeEditor.Text = await DecoderScriptService.LoadScriptAsync(ofd.FileName);
         tbOutput.Background = System.Windows.Media.Brushes.White;
         tbOutput.Text = $"Geladen: {ofd.FileName}";
-    }
-
-    private string? GetCurrentPath()
-    {
-        if (Owner?.DataContext is ViewModels.MainViewModel vm && !string.IsNullOrEmpty(vm.DecoderPath))
-            return vm.DecoderPath;
-        return null;
     }
 }

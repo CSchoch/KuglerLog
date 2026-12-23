@@ -151,7 +151,7 @@ public partial class MainWindow : Window
 
     private void MiDecoder_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new DecoderEditorWindow(_vm.Decoder) { Owner = this };
+        var dlg = new DecoderEditorWindow(_vm) { Owner = this };
         dlg.ShowDialog();
     }
 
