@@ -85,6 +85,7 @@
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Extended"
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
+                  SelectionChanged="LvLog_SelectionChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>

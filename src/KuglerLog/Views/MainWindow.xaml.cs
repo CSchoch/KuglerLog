@@ -86,13 +86,25 @@ public partial class MainWindow : Window
 
     // ── Double-click → Data Display ───────────────────────────────────────────
 
+    private DataDisplayWindow? _dataWindow; // stays open next to the main window
+
     private void LvLog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (lvLog.SelectedItem is not LogEntry entry) return;
-        if (string.IsNullOrEmpty(entry.Data)) return;
+        if (_dataWindow is null)
+        {
+            if (string.IsNullOrEmpty(entry.Data)) return;
+            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel()) { Owner = this };
+            _dataWindow.Closed += (_, _) => _dataWindow = null;
+            _dataWindow.Show();
+        }
+        _dataWindow.ShowEntry(entry);
+    }
 
-        var dlg = new DataDisplayWindow(new DataDisplayViewModel(entry)) { Owner = this };
-        dlg.ShowDialog();
+    /// <summary>While the data window is open, it follows the selection.</summary>
+    private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.Count > 0 && e.AddedItems[^1] is LogEntry entry) _dataWindow?.ShowEntry(entry);
     }
 
     // ── Log file ──────────────────────────────────────────────────────────────
