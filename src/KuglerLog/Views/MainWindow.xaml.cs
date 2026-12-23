@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using KuglerLog.Models;
 using KuglerLog.ViewModels;
@@ -72,14 +73,54 @@ public partial class MainWindow : Window
     private bool _scrolledUp;
     private bool _scrollPending;
 
-    // The menu takes the focus while it is open, but still belongs to the list
-    private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || lvLog.ContextMenu.IsOpen;
+    // The menus take the focus from the list while they are open, but still belong to it
+    private bool _menuHoldsFocus;
+    private bool _focusListOnReturn;
+
+    private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || _menuHoldsFocus;
 
     private bool FollowsNewest => !_scrolledUp && !ListHasFocus;
 
     private void LvLog_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (!ListHasFocus) _scrolledUp = false; // the next new entry scrolls to the end
+        if (lvLog.IsKeyboardFocusWithin) return;
+        if (lvLog.ContextMenu.IsOpen || columnMenu.IsOpen) _menuHoldsFocus = true;
+        else _scrolledUp = false; // the next new entry scrolls to the end
+    }
+
+    private void ListMenu_Closed(object sender, RoutedEventArgs e)
+    {
+        if (!_menuHoldsFocus) return;
+        // Later, because the menu itself moves the focus when it closes. WPF would give it to the
+        // window if a filter has replaced the entries meanwhile.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            FocusListIfFree();
+            _menuHoldsFocus = false;
+            if (!ListHasFocus) _scrolledUp = false;
+        });
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        base.OnDeactivated(e);
+        // The focus inside the window is remembered while another window is active
+        _focusListOnReturn = FocusManager.GetFocusedElement(this) is Visual focused
+                             && (focused == lvLog || lvLog.IsAncestorOf(focused));
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        // The entry that had the focus may be scrolled out of view, then WPF can't restore it
+        if (_focusListOnReturn) Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusListIfFree);
+        _focusListOnReturn = false;
+    }
+
+    /// <summary>Gives the focus to the list, unless the user has already clicked something else.</summary>
+    private void FocusListIfFree()
+    {
+        if (IsActive && Keyboard.FocusedElement is (null or Window)) lvLog.Focus();
     }
 
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)

@@ -97,7 +97,7 @@
             <ListView.View>
                 <GridView>
                     <GridView.ColumnHeaderContextMenu>
-                        <ContextMenu Opened="ColumnMenu_Opened"/>
+                        <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
                     </GridView.ColumnHeaderContextMenu>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
@@ -117,7 +117,7 @@
 
             <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
-                <ContextMenu>
+                <ContextMenu Closed="ListMenu_Closed">
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
                               IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
