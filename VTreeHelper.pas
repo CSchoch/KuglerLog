@@ -61,7 +61,7 @@ begin
   begin
     AVST.HasChildren[ANode] := True;
   end;
-  result := AVST.AddChild(ANode); // Name nicht vorhanden -> fï¿½ge neuen Node hinzu
+  result := AVST.AddChild(ANode); // Name nicht vorhanden -> füge neuen Node hinzu
   SubData := AVST.GetNodeData(result); // Daten holen
   AVST.ValidateNode(result, false);
   SubData^ := ARecord; // Daten setzen
