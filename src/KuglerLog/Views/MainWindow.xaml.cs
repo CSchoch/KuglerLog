@@ -132,9 +132,12 @@ public partial class MainWindow : Window
         tbJump.Text = index >= 0 ? typed : $"{typed}  (nicht gefunden)";
         if (index < 0) return;
         lvLog.SelectedIndex = index;
+        lvLog.UpdateLayout(); // the bar takes its space from the list
         lvLog.ScrollIntoView(lvLog.SelectedItem);
-        // Arrow keys continue from the entry that was found
         lvLog.UpdateLayout();
+        // New entries must not push the found one out of view, also if it is on the last page
+        _followNewest = index == _vm.FilteredEntries.Count - 1;
+        // Arrow keys continue from the entry that was found
         (lvLog.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem)?.Focus();
     }
 
