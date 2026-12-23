@@ -24,8 +24,9 @@ public partial class MainWindow : Window
 
         vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
 
+        _allColumns = ((GridView)lvLog.View).Columns.ToList();
         // Also when the user drags another column
-        foreach (var column in ((GridView)lvLog.View).Columns.Where(c => c != colText))
+        foreach (var column in _allColumns.Where(c => c != colText))
             ((System.ComponentModel.INotifyPropertyChanged)column).PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(GridViewColumn.ActualWidth)) FitTextColumn();
@@ -135,6 +136,43 @@ public partial class MainWindow : Window
         // Arrow keys continue from the entry that was found
         lvLog.UpdateLayout();
         (lvLog.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem)?.Focus();
+    }
+
+    // ── Hide and show columns (right click on the header) ─────────────────────
+
+    private readonly List<GridViewColumn> _allColumns;
+
+    private void ColumnMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var menu    = (ContextMenu)sender;
+        var visible = ((GridView)lvLog.View).Columns;
+        menu.Items.Clear();
+        foreach (var column in _allColumns)
+        {
+            bool isVisible = visible.Contains(column);
+            var item = new MenuItem
+            {
+                Header    = column.Header,
+                IsChecked = isVisible,
+                IsEnabled = !isVisible || visible.Count > 1 // one column has to stay
+            };
+            item.Click += (_, _) => ToggleColumn(column);
+            menu.Items.Add(item);
+        }
+    }
+
+    private void ToggleColumn(GridViewColumn column)
+    {
+        var visible = ((GridView)lvLog.View).Columns;
+        if (!visible.Remove(column))
+        {
+            // Back to its place: behind the nearest visible column that comes before it
+            int position = 0;
+            foreach (var before in _allColumns.TakeWhile(c => c != column))
+                position = Math.Max(position, visible.IndexOf(before) + 1);
+            visible.Insert(position, column);
+        }
+        FitTextColumn();
     }
 
     // ── Column width ──────────────────────────────────────────────────────────

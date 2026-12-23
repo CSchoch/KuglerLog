@@ -94,6 +94,9 @@
 
             <ListView.View>
                 <GridView>
+                    <GridView.ColumnHeaderContextMenu>
+                        <ContextMenu Opened="ColumnMenu_Opened"/>
+                    </GridView.ColumnHeaderContextMenu>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
                                     Width="150"/>
