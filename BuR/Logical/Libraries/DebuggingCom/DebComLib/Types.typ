@@ -4,13 +4,26 @@ TYPE
 	);
 	
 	e_DebugStepSend : (STEP_WAIT_FOR_ACTIVATE,
-		STEP_WAIT_FOR_SEND_REQ,
-		STEP_WAIT_FOR_ACK
+		STEP_SEND_DATA
 	);
 	
 	s_SendDataType : STRUCT   
 		Data : ARRAY [0..ui_Max_Send_DataSize] OF BYTE;
 		ui_Size : UINT;
+	END_STRUCT;
+
+	s_DebugWindowSlotType : STRUCT
+		b_InUse : BOOL; (* Telegramm gesendet, Quittung steht aus *)
+		b_Resend : BOOL; (* Telegramm muss erneut gesendet werden *)
+		usi_lfd_Nr : USINT; (* Telegrammlaufnummer *)
+		Telegram : s_SendDataType; (* Komplettes Telegramm zum erneuten Senden *)
+	END_STRUCT;
+
+	s_DebugWindowType : STRUCT (* Ringpuffer der offenen Telegramme in Sendereihenfolge *)
+		Slots : ARRAY[0..ui_Window_Size] OF s_DebugWindowSlotType;
+		ui_Base : UINT; (* Aeltestes offenes Telegramm *)
+		ui_Used : UINT; (* Belegte Plaetze ab ui_Base *)
+		usi_lfd_Nr : USINT; (* Zuletzt vergebene Telegrammlaufnummer *)
 	END_STRUCT;
 
 	s_DebugDataType : STRUCT 

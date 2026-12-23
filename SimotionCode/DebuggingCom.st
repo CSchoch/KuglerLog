@@ -31,6 +31,12 @@
 // Aenderungen      : Added posibility to use LCOM V2 library
 //                    
 // Aenderungsdatum  : 25.06.2017 C.Schoch
+//
+// Version          : 1.6
+// Aenderungen      : Sliding Window: bis zu ui_Window_Size Telegramme werden gesendet ohne auf die Quittung zu warten
+//                    Offene Telegramme bleiben bei Verbindungsabbruch erhalten und werden danach erneut gesendet
+//                    
+// Aenderungsdatum  : 23.12.2026
 //----------------------------------------------------------------------------------------    
  
 INTERFACE
@@ -70,6 +76,10 @@ IMPLEMENTATION
         ui_Max_Send_DataSize        : UINT := ui_SendDataLength_Data; // Muss gröster Datenlänge entsprechen die gesendet werden soll
         
         ui_Buffer_Size              : UINT := 200; // Größe des in der Steuerung gehaltenen Logs 
+        
+        ui_Window_Size              : UINT := 15; // Maximale Anzahl gesendeter Telegramme ohne Quittung 
+        t_Resend_Timeout            : TIME := T#1000ms; // Wartezeit ohne Quittung bis zum erneuten Senden 
+        ui_Receive_Buffer_Size      : UINT := 128; // Muss alle Quittungen eines Fensters aufnehmen können 
     END_VAR
    
     TYPE 
@@ -102,9 +112,23 @@ IMPLEMENTATION
             ui_Size : UINT;
         END_STRUCT;
         
+        s_DebugWindowSlotType : STRUCT
+            b_InUse : BOOL; // Telegramm gesendet, Quittung steht aus
+            b_Resend : BOOL; // Telegramm muss erneut gesendet werden
+            by_lfd_Nr : BYTE; // Telegrammlaufnummer
+            Telegram : s_SendDataType; // Komplettes Telegramm zum erneuten Senden
+        END_STRUCT;
+        
+        // Ringpuffer der offenen Telegramme in Sendereihenfolge
+        s_DebugWindowType : STRUCT
+            Slots : ARRAY[0..ui_Window_Size-1] OF s_DebugWindowSlotType;
+            ui_Base : UINT; // Ältestes offenes Telegramm
+            ui_Used : UINT; // Belegte Plätze ab ui_Base
+            by_lfd_Nr : BYTE; // Zuletzt vergebene Telegrammlaufnummer
+        END_STRUCT;
+        
         eDebugStepSend : (STEP_WAIT_FOR_ACTIVATE := 1,
-            STEP_WAIT_FOR_SEND_REQ := 2,
-            STEP_WAIT_FOR_ACK := 3
+            STEP_SEND_DATA := 2
             );
     END_TYPE
 
@@ -114,6 +138,7 @@ IMPLEMENTATION
         b_Enable_Com : BOOL := TRUE;
         b_StoreData : BOOL;
         udt_Debug : s_DebugDataBufferType;
+        udt_Window : s_DebugWindowType; // Gesendete, noch nicht quittierte Telegramme
         b_init : BOOL := TRUE; // Initialisierung
         dt_Time : DATE_AND_TIME;
         s_Unit_Data_Set_Cmd : StructRetUnitDataSetCommand;
@@ -597,6 +622,101 @@ IMPLEMENTATION
         aby_Result[ui_last_index] := 16#03;   
     END_FUNCTION
     
+    FUNCTION MarkTelegramAcknowledged : VOID
+//======= MarkTelegramAcknowledged ===========================================================
+// Funktion         : Diese Funktion gibt den Platz des quittierten Telegramms im Sendefenster frei
+//                    
+// Eingansparameter : 
+//               by_lfd_Nr         : Telegrammlaufnummer der Quittung (BYTE)
+//
+// Durchgangsparameter :
+//               Window             : Sendefenster (s_DebugWindowType)
+//
+// Rückgabewert : 
+// 
+//----------------------------------------------------------------------------------------   
+        VAR_INPUT
+            by_lfd_Nr : BYTE;
+        END_VAR
+        
+        VAR_IN_OUT
+            Window : s_DebugWindowType;
+        END_VAR
+        
+        VAR
+            ui_Temp : UINT;
+        END_VAR
+        
+        FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+            IF Window.Slots[ui_Temp].b_InUse AND Window.Slots[ui_Temp].by_lfd_Nr = by_lfd_Nr THEN
+                Window.Slots[ui_Temp].b_InUse := FALSE;
+                Window.Slots[ui_Temp].b_Resend := FALSE;
+            END_IF;
+        END_FOR;
+        // Fenster bis zum ältesten noch offenen Telegramm weiterschieben
+        WHILE Window.ui_Used > 0 AND NOT Window.Slots[Window.ui_Base].b_InUse DO
+            Window.ui_Base := (Window.ui_Base + 1) MOD ui_Window_Size;
+            Window.ui_Used := Window.ui_Used - 1;
+        END_WHILE;
+    END_FUNCTION
+    
+    FUNCTION ResendOpenTelegrams : VOID
+//======= ResendOpenTelegrams ===========================================================
+// Funktion         : Diese Funktion merkt alle offenen Telegramme zum erneuten Senden vor
+//                    
+// Eingansparameter : 
+//
+// Durchgangsparameter :
+//               Window             : Sendefenster (s_DebugWindowType)
+//
+// Rückgabewert : 
+// 
+//----------------------------------------------------------------------------------------   
+        VAR_IN_OUT
+            Window : s_DebugWindowType;
+        END_VAR
+        
+        VAR
+            ui_Temp : UINT;
+        END_VAR
+        
+        FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+            Window.Slots[ui_Temp].b_Resend := Window.Slots[ui_Temp].b_InUse;
+        END_FOR;
+    END_FUNCTION
+    
+    FUNCTION FindResendSlot : UINT
+//======= FindResendSlot ===========================================================
+// Funktion         : Diese Funktion sucht das älteste Telegramm, das erneut gesendet werden muss
+//                    
+// Eingansparameter : 
+//
+// Durchgangsparameter :
+//               Window             : Sendefenster (s_DebugWindowType)
+//
+// Rückgabewert : 
+//               Platz im Sendefenster, ui_Window_Size wenn kein Telegramm vorgemerkt ist (UINT)
+// 
+//----------------------------------------------------------------------------------------   
+        VAR_IN_OUT
+            Window : s_DebugWindowType;
+        END_VAR
+        
+        VAR
+            ui_Temp : UINT;
+            ui_Slot : UINT;
+        END_VAR
+        
+        FindResendSlot := ui_Window_Size;
+        FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+            ui_Slot := (Window.ui_Base + ui_Temp) MOD ui_Window_Size;
+            IF Window.Slots[ui_Slot].b_Resend THEN
+                FindResendSlot := ui_Slot;
+                EXIT;
+            END_IF;
+        END_FOR;
+    END_FUNCTION
+    
     FUNCTION_BLOCK ConvertHeader
 //======= ConvertHeader ===========================================================
 // Funktion         : Dieser Funktionsbaustein prüft die empfangenen Headerdaten
@@ -774,29 +894,25 @@ IMPLEMENTATION
             b_Communicate       : BOOL  := FALSE        ; //run direct
             b_DataReceived       : BOOL                 ;
             b_AbortCommunication: BOOL                  ;
-            b_Acknowledge      : BOOL                   ;
-            b_Enable_Timeout   : BOOL                   ;
             b_Sending           : BOOL                  ;
-            b_Wait_Ack          : BOOL                  ;
+            b_Send_Pending      : BOOL                  ; // Sendeauftrag erteilt, Baustein hat noch nicht reagiert
             b_Packet_Quit       : BOOL                  ;
             b_Data_Fail         : BOOL                  ;
             u16SendDataLength   : UINT                  ;
             ui_Packet_Length    : UINT                  ; // Paketlänge des aktuellen Pakets
             ui_pointer_Data_in  : UINT                  ; // Zeiger Empfangdaten zusammenbauen
-            i_Send_Versuche     : INT                   ;
             i_Rec_Versuche      : INT                   ;
-            by_Lfd_Nr_Send      : BYTE                  ;
             by_Lfd_Nr_Rec       : BYTE                  ;
-            rt_Count_Send       : R_TRIG                ;
-            ton_sendCycle       : TON                   ;
+            ton_sendCycle       : TON                   ; // Wartezeit auf Quittung
+            ton_SendPending     : TON                   ;
+            ui_Slot             : UINT                  ; // Platz im Sendefenster
             Realtime            : RTC                   ;
             
             e_StepSend         : eDebugStepSend            ; // Schrittvariable 
-            e_OldStepSend      : eDebugStepSend            ; // Schrittvariable
             
             { #ifdef USE_LCOM_V2 }
             aby_SendBuffer : ARRAY [0..ui_Max_Send_DataSize - 1] OF BYTE;
-            aby_ReceiveBuffer : ARRAY [0..ui_RecDataLength_Quit - 1] OF BYTE;
+            aby_ReceiveBuffer : ARRAY [0..ui_Receive_Buffer_Size - 1] OF BYTE;
             aby_TempBuffer : ARRAY [0..ui_RecDataLength_Quit - 1] OF BYTE;  
             { #else }
             aby_SendBuffer : ARRAY [0..LCOM_SEND_DATA_LENGTH - 1] OF BYTE;
@@ -861,144 +977,110 @@ IMPLEMENTATION
             sComParameter.sCfgTimeSync.todTimeSyncAtTime := TOD#00:00:00.0;
             { #endif }       
             
-            by_Lfd_Nr_Send := 0;
             b_init := FALSE ;        
         ELSE
             
             CASE e_StepSend OF
                 
                 STEP_WAIT_FOR_ACTIVATE:
-                
-                    IF b_AbortCommunication THEN
-                        b_AbortCommunication  := FALSE;
-                    END_IF;
-                    
-                    b_Acknowledge := FALSE;
+
+                    b_AbortCommunication := FALSE;
                     b_Communicate := FALSE;
-                    by_Lfd_Nr_Send := 0;
-                    
+                    b_Send_Pending := FALSE;
+
                     IF b_Enable AND b_Connected THEN
-                        e_StepSend := STEP_WAIT_FOR_SEND_REQ;
+                        // Offene Telegramme der letzten Verbindung zuerst senden
+                        ResendOpenTelegrams(Window := udt_Window);
+
+                        e_StepSend := STEP_SEND_DATA;
                     END_IF;
-                
-                STEP_WAIT_FOR_SEND_REQ:
-                
+
+                STEP_SEND_DATA:
+
                     // Flankenerzeugung
-                    b_Communicate      := FALSE;
-                    b_Acknowledge      := FALSE;
-                    
-                    IF NOT b_Enable THEN
-                        // Kommunikation deaktivieren
-                        
-                        e_StepSend := STEP_WAIT_FOR_ACTIVATE;                    
-                    ELSIF NOT b_Connected THEN    
-                        // Verbindung wurde geschlossen
-                        
-                        e_StepSend := STEP_WAIT_FOR_ACTIVATE;                    
-                    ELSIF b_AbortCommunication THEN    
-                        b_AbortCommunication  := FALSE;
-                        b_Acknowledge := FALSE;
-                        
-                    ELSE
-                        { #ifdef USE_LCOM_V2 }
-                        IF NOT b_Sending AND NOT b_Communicate AND NOT b_Wait_Ack AND udt_Debug.i_SendPointer >= 0 THEN
-                        { #else }
-                        IF NOT b_SenderActive AND NOT b_Sending AND NOT b_Communicate AND NOT b_Wait_Ack AND udt_Debug.i_SendPointer >= 0 THEN
-                        { #endif }
+                    b_Communicate := FALSE;
+
+                    // Baustein sendet oder reagiert nicht -> Sendeauftrag abgeschlossen
+                    { #ifdef USE_LCOM_V2 }
+                    IF b_Sending OR ton_SendPending.Q THEN
+                    { #else }
+                    IF b_Sending OR b_SenderActive OR ton_SendPending.Q THEN
+                    { #endif }
+                        b_Send_Pending := FALSE;
+                    END_IF;
+
+                    // Keine Quittung innerhalb der Wartezeit empfangen
+                    IF ton_SendCycle.Q THEN
+                        ResendOpenTelegrams(Window := udt_Window);
+                    END_IF;
+
+                    IF NOT b_Enable OR NOT b_Connected OR b_AbortCommunication THEN
+                        // Kommunikation deaktiviert, Verbindung geschlossen oder Übertragung abgebrochen
+
+                        e_StepSend := STEP_WAIT_FOR_ACTIVATE;
+                    { #ifdef USE_LCOM_V2 }
+                    ELSIF NOT b_Sending AND NOT b_Send_Pending THEN
+                    { #else }
+                    ELSIF NOT b_SenderActive AND NOT b_Sending AND NOT b_Send_Pending THEN
+                    { #endif }
+                        ui_Slot := FindResendSlot(Window := udt_Window);
+
+                        IF ui_Slot >= ui_Window_Size AND udt_Window.ui_Used < ui_Window_Size AND udt_Debug.i_SendPointer >= 0 THEN
+                            // Neues Telegramm in den nächsten freien Platz eintragen
+                            ui_Slot := (udt_Window.ui_Base + udt_Window.ui_Used) MOD ui_Window_Size;
+                            udt_Window.Slots[ui_Slot].by_lfd_Nr := GetNextTelegramNo(udt_Window.by_lfd_Nr);
+
                             MakeData(
                                 Data := udt_Debug.Data[udt_Debug.i_SendPointer]
                                 ,aby_Result := aby_Temp
                                 );
-                            
+
                             IF udt_Debug.Data[udt_Debug.i_SendPointer].e_DataType = E_STRING THEN
                                 MakeSendData(
                                     ui_DataLength := ui_Data_Length_String
-                                    ,by_lfd_Nr := GetNextTelegramNo(by_Lfd_Nr_Send)
+                                    ,by_lfd_Nr := udt_Window.Slots[ui_Slot].by_lfd_Nr
                                     ,i_TelegrammType := 16#3032
                                     ,aby_SourceData := aby_Temp
-                                    ,aby_Result := aby_SendBuffer
+                                    ,aby_Result := udt_Window.Slots[ui_Slot].Telegram.Data
                                     );
-                                u16SendDataLength := ui_SendDataLength_Debug;
+                                udt_Window.Slots[ui_Slot].Telegram.ui_Size := ui_SendDataLength_Debug;
                             ELSE
                                 MakeSendData(
                                     ui_DataLength := ui_Data_Length_Data
-                                    ,by_lfd_Nr := GetNextTelegramNo(by_Lfd_Nr_Send)
+                                    ,by_lfd_Nr := udt_Window.Slots[ui_Slot].by_lfd_Nr
                                     ,i_TelegrammType := 16#3033
                                     ,aby_SourceData := aby_Temp
-                                    ,aby_Result := aby_SendBuffer
+                                    ,aby_Result := udt_Window.Slots[ui_Slot].Telegram.Data
                                     );
-                                u16SendDataLength := ui_SendDataLength_Data;
+                                udt_Window.Slots[ui_Slot].Telegram.ui_Size := ui_SendDataLength_Data;
                             END_IF;
-                            
+
+                            udt_Window.Slots[ui_Slot].b_InUse := TRUE;
+                            udt_Window.ui_Used := udt_Window.ui_Used + 1;
+                            udt_Debug.i_SendPointer := udt_Debug.i_SendPointer - 1;
+                        END_IF;
+
+                        IF ui_Slot < ui_Window_Size THEN
+                            aby_SendBuffer := udt_Window.Slots[ui_Slot].Telegram.Data;
+                            u16SendDataLength := udt_Window.Slots[ui_Slot].Telegram.ui_Size;
+                            udt_Window.Slots[ui_Slot].b_Resend := FALSE;
                             b_Communicate := TRUE;
-                            b_Wait_Ack := TRUE;
-                                
-                            udt_Debug.i_SendPointer := udt_debug.i_SendPointer - 1;
-                            
-                            e_StepSend := STEP_WAIT_FOR_ACK;                             
-                        ELSIF b_Wait_Ack THEN
-                            b_Communicate := TRUE;
-                                
-                            e_StepSend := STEP_WAIT_FOR_ACK;
+                            b_Send_Pending := TRUE;
                         END_IF;
                     END_IF;
-                
-                STEP_WAIT_FOR_ACK:
-                
-                    // Flankenerzeugung
-                    b_Communicate := FALSE;
-                    
-                    IF TON_SendCycle.Q THEN
-                        b_Communicate := TRUE;
-                    END_IF;
-                    
-                    IF NOT b_Enable THEN
-                        // Kommunikation deaktivieren            
-                        
-                        e_StepSend := STEP_WAIT_FOR_ACTIVATE;
-                    ELSIF b_AbortCommunication THEN    
-                        // aktuellen Übertragungsvorgang abbrechen
-                        
-                        e_StepSend := STEP_WAIT_FOR_SEND_REQ;                    
-                    ELSIF NOT b_Connected THEN    
-                        // Verbindung wurde geschlossen
-                        
-                        e_StepSend := STEP_WAIT_FOR_ACTIVATE;                
-                    ELSE     
-                        // Quittung empfangen -> auswerten
-                        IF b_Packet_Quit THEN
-                            b_Acknowledge := TRUE;
-                            b_Wait_Ack := FALSE;
-                            b_Packet_Quit := FALSE;
-                            
-                            e_StepSend := STEP_WAIT_FOR_SEND_REQ;
-                        END_IF;
-                        
-                    END_IF;           
-                
+
             ELSE
                 ;
             END_CASE;
             
-            // Timer für zyklisches "Neu-Senden", falls keine Quittung innerhalb der konfigurierten Wartezeit kommt
-            b_Enable_Timeout := (e_StepSend = STEP_WAIT_FOR_ACK) AND
-                e_StepSend = e_OldStepSend;
-            
-            TON_SendCycle (IN := b_Enable_Timeout AND NOT b_Communicate AND NOT TON_SendCycle.Q, PT := t#2000ms);
-            e_OldStepSend := e_StepSend;
-            
-            // Zähler Sendeversuche 
-            { #ifdef USE_LCOM_V2 }
-            rt_count_send (clk := b_Sending AND e_StepSend = STEP_WAIT_FOR_ACK); // Flanke zählen Sendeversuche
-            { #else }
-            rt_count_send (clk := b_SenderActive AND e_StepSend = STEP_WAIT_FOR_ACK); // Flanke zählen Sendeversuche
-            { #endif }
-            
-            // Zähler Rücksetzen     
-            IF b_Acknowledge OR NOT b_Enable OR b_FirstCycle THEN
-                i_Send_versuche := 0;
-            END_IF;           
-                
+            // Timer für erneutes Senden, falls keine Quittung innerhalb der konfigurierten Wartezeit kommt
+            ton_SendCycle (IN := e_StepSend = STEP_SEND_DATA AND udt_Window.ui_Used > 0 AND NOT b_Packet_Quit
+                AND NOT b_Send_Pending AND NOT b_Sending AND NOT ton_SendCycle.Q, PT := t_Resend_Timeout);
+            b_Packet_Quit := FALSE;
+
+            // Überwachung, falls der Baustein das Senden nicht oder nur innerhalb eines Aufrufs meldet
+            ton_SendPending (IN := b_Send_Pending AND NOT ton_SendPending.Q, PT := t#100ms);
+
             // Zähler Empfangsversuche 
             IF b_Data_Fail THEN
                 i_Rec_versuche := i_Rec_versuche + 1;
@@ -1012,9 +1094,9 @@ IMPLEMENTATION
         END_IF;
         
         { #ifdef USE_LCOM_V2 }
-        IF b_Enable_com AND NOT b_init AND ((b_Busy AND NOT b_Error) OR NOT b_Enable) AND i_Send_versuche <= 3 AND i_Rec_versuche <= 3 THEN
+        IF b_Enable_com AND NOT b_init AND ((b_Busy AND NOT b_Error) OR NOT b_Enable) AND i_Rec_versuche <= 3 THEN
         { #else }
-        IF b_Enable_com AND NOT b_init AND i_Send_versuche <= 3 AND i_Rec_versuche <= 3 THEN
+        IF b_Enable_com AND NOT b_init AND i_Rec_versuche <= 3 THEN
         { #endif }
             b_Enable := TRUE ;
         ELSE
@@ -1102,12 +1184,11 @@ IMPLEMENTATION
                                 );
                             CASE FB_ConvertReceivedata.i_telegramm_nr OF
                                 
-                                11: b_Packet_Quit := FB_convertheader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                                
-                                12: b_Packet_Quit := FB_convertheader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                                
-                                13: b_Packet_Quit := FB_convertheader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                               
+                                11, 12, 13:
+                                    b_Packet_Quit := FB_convertheader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
+                                    IF b_Packet_Quit THEN
+                                        MarkTelegramAcknowledged(by_lfd_Nr := by_Lfd_Nr_Rec, Window := udt_Window);
+                                    END_IF;
                             END_CASE;
                             ui_pointer_Data_in := 0 ;
                             i_Rec_versuche := 0;

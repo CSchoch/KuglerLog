@@ -5,8 +5,6 @@ FUNCTION_BLOCK CyclicOperations
 	IF Instance.b_init THEN
 		DebugComConfig.Connection.b_IsClient := FALSE;
 		DebugComConfig.Connection.ui_LocalPort := 5000;
-		usi_Lfd_Nr_Send := 0;
-		i_Send_Versuche := 0;
 		i_Rec_Versuche := 0;
 		
 		Instance.b_init := FALSE;
@@ -15,130 +13,97 @@ FUNCTION_BLOCK CyclicOperations
 	CASE e_StepSend OF
                 
 		STEP_WAIT_FOR_ACTIVATE:
-                
-			IF b_AbortCommunication THEN
-				b_AbortCommunication  := FALSE;
-			END_IF;
-                    
-			b_Acknowledge := FALSE;
+
+			b_AbortCommunication := FALSE;
 			b_Communicate := FALSE;
-			usi_Lfd_Nr_Send := 0;
-                    
+			b_Send_Pending := FALSE;
+
 			IF b_Enable AND Instance.b_Connected THEN
-				e_StepSend := STEP_WAIT_FOR_SEND_REQ;
+				// Offene Telegramme der letzten Verbindung zuerst senden
+				ResendOpenTelegrams(Window := Window);
+
+				e_StepSend := STEP_SEND_DATA;
 			END_IF;
-                
-		STEP_WAIT_FOR_SEND_REQ:
-                
+
+		STEP_SEND_DATA:
+
 			// Flankenerzeugung
-			b_Communicate      := FALSE;
-			b_Acknowledge      := FALSE;
-                    
-			IF NOT b_Enable THEN
-				// Kommunikation deaktivieren
-                        
-				e_StepSend := STEP_WAIT_FOR_ACTIVATE;                    
-			ELSIF NOT Instance.b_Connected THEN    
-				// Verbindung wurde geschlossen
-                        
-				e_StepSend := STEP_WAIT_FOR_ACTIVATE;                    
-			ELSIF b_AbortCommunication THEN    
-				b_AbortCommunication  := FALSE;
-				b_Acknowledge := FALSE;
-                        
-			ELSE
-                IF NOT b_Sending AND NOT b_Communicate AND NOT b_Wait_Ack AND Instance.Data.Size > 0 THEN
-                    i_Temp := (Instance.Data.Index + (-(Instance.Data.Size) + ui_Buffer_Size)) MOD ui_Buffer_Size;
-                    MakeData(
-					Data := Instance.Data.Data[i_Temp]
-					,aby_Result := aby_Temp
-					);
-                            
+			b_Communicate := FALSE;
+
+			// Baustein sendet oder reagiert nicht -> Sendeauftrag abgeschlossen
+			IF b_Sending OR ton_SendPending.Q THEN
+				b_Send_Pending := FALSE;
+			END_IF;
+
+			// Keine Quittung innerhalb der Wartezeit empfangen
+			IF ton_SendCycle.Q THEN
+				ResendOpenTelegrams(Window := Window);
+			END_IF;
+
+			IF NOT b_Enable OR NOT Instance.b_Connected OR b_AbortCommunication THEN
+				// Kommunikation deaktiviert, Verbindung geschlossen oder Übertragung abgebrochen
+
+				e_StepSend := STEP_WAIT_FOR_ACTIVATE;
+			ELSIF NOT b_Sending AND NOT b_Send_Pending THEN
+				ui_Slot := FindResendSlot(Window := Window);
+
+				IF ui_Slot >= ui_Window_Size AND Window.ui_Used < ui_Window_Size AND Instance.Data.Size > 0 THEN
+					// Neues Telegramm in den nächsten freien Platz eintragen
+					ui_Slot := (Window.ui_Base + Window.ui_Used) MOD ui_Window_Size;
+					Window.Slots[ui_Slot].usi_lfd_Nr := GetNextTelegramNo(Window.usi_lfd_Nr);
+
+					i_Temp := (Instance.Data.Index + (-(Instance.Data.Size) + ui_Buffer_Size)) MOD ui_Buffer_Size;
+					MakeData(
+						Data := Instance.Data.Data[i_Temp]
+						,aby_Result := aby_Temp
+						);
+
 					IF Instance.Data.Data[i_Temp].e_DataType = E_STRING THEN
 						MakeSendData(
 							ui_DataLength := ui_Data_Length_String
-							,usi_lfd_Nr := GetNextTelegramNo(usi_Lfd_Nr_Send)
+							,usi_lfd_Nr := Window.Slots[ui_Slot].usi_lfd_Nr
 							,i_TelegrammType := 16#3032
 							,aby_SourceData := aby_Temp
-							,aby_Result := aby_SendBuffer
+							,aby_Result := Window.Slots[ui_Slot].Telegram.Data
 							);
-						u16SendDataLength := ui_SendDataLength_Debug;
+						Window.Slots[ui_Slot].Telegram.ui_Size := ui_SendDataLength_Debug;
 					ELSE
 						MakeSendData(
 							ui_DataLength := ui_Data_Length_Data
-							,usi_lfd_Nr := GetNextTelegramNo(usi_Lfd_Nr_Send)
+							,usi_lfd_Nr := Window.Slots[ui_Slot].usi_lfd_Nr
 							,i_TelegrammType := 16#3033
 							,aby_SourceData := aby_Temp
-							,aby_Result := aby_SendBuffer
+							,aby_Result := Window.Slots[ui_Slot].Telegram.Data
 							);
-						u16SendDataLength := ui_SendDataLength_Data;
+						Window.Slots[ui_Slot].Telegram.ui_Size := ui_SendDataLength_Data;
 					END_IF;
-                            
-					b_Communicate := TRUE;
-					b_Wait_Ack := TRUE;
-                                
+
+					Window.Slots[ui_Slot].b_InUse := TRUE;
+					Window.ui_Used := Window.ui_Used + 1;
 					Instance.Data.Size := Instance.Data.Size - 1;
-                            
-					e_StepSend := STEP_WAIT_FOR_ACK;                             
-				ELSIF b_Wait_Ack THEN
+				END_IF;
+
+				IF ui_Slot < ui_Window_Size THEN
+					aby_SendBuffer := Window.Slots[ui_Slot].Telegram.Data;
+					u16SendDataLength := Window.Slots[ui_Slot].Telegram.ui_Size;
+					Window.Slots[ui_Slot].b_Resend := FALSE;
 					b_Communicate := TRUE;
-                                
-					e_StepSend := STEP_WAIT_FOR_ACK;
+					b_Send_Pending := TRUE;
 				END_IF;
 			END_IF;
-                
-		STEP_WAIT_FOR_ACK:
-                
-			// Flankenerzeugung
-			b_Communicate := FALSE;
-                    
-			IF ton_SendCycle.Q THEN
-				b_Communicate := TRUE;
-			END_IF;
-                    
-			IF NOT b_Enable THEN
-				// Kommunikation deaktivieren            
-                        
-				e_StepSend := STEP_WAIT_FOR_ACTIVATE;
-			ELSIF b_AbortCommunication THEN    
-				// aktuellen Übertragungsvorgang abbrechen
-                        
-				e_StepSend := STEP_WAIT_FOR_SEND_REQ;                    
-			ELSIF NOT Instance.b_Connected THEN    
-				// Verbindung wurde geschlossen
-                        
-				e_StepSend := STEP_WAIT_FOR_ACTIVATE;                
-			ELSE     
-				// Quittung empfangen -> auswerten
-				IF b_Packet_Quit THEN
-					b_Acknowledge := TRUE;
-					b_Wait_Ack := FALSE;
-					b_Packet_Quit := FALSE;
-                            
-					e_StepSend := STEP_WAIT_FOR_SEND_REQ;
-				END_IF;
-                        
-			END_IF;           
-                
+
 		ELSE
 			;
 	END_CASE;
             
-	// Timer für zyklisches "Neu-Senden", falls keine Quittung innerhalb der konfigurierten Wartezeit kommt
-	b_Enable_Timeout := (e_StepSend = STEP_WAIT_FOR_ACK) AND
-	e_StepSend = e_OldStepSend;
-            
-	ton_SendCycle (IN := b_Enable_Timeout AND NOT b_Communicate AND NOT ton_SendCycle.Q, PT := t#2000ms);
-	e_OldStepSend := e_StepSend;
-            
-	// Zähler Sendeversuche 
-	rt_Count_Send (CLK := b_Sending AND e_StepSend = STEP_WAIT_FOR_ACK); // Flanke zählen Sendeversuche
-            
-	// Zähler Rücksetzen     
-	IF b_Acknowledge OR NOT b_Enable THEN
-		i_Send_Versuche := 0;
-	END_IF;           
-                
+	// Timer für erneutes Senden, falls keine Quittung innerhalb der konfigurierten Wartezeit kommt
+	ton_SendCycle (IN := e_StepSend = STEP_SEND_DATA AND Window.ui_Used > 0 AND NOT b_Packet_Quit
+		AND NOT b_Send_Pending AND NOT b_Sending AND NOT ton_SendCycle.Q, PT := t_Resend_Timeout);
+	b_Packet_Quit := FALSE;
+
+	// Überwachung, falls der Baustein das Senden nicht oder nur innerhalb eines Aufrufs meldet
+	ton_SendPending (IN := b_Send_Pending AND NOT ton_SendPending.Q, PT := t#100ms);
+
 	// Zähler Empfangsversuche 
 	IF b_Data_Fail THEN
 		i_Rec_Versuche := i_Rec_Versuche + 1;
@@ -149,7 +114,7 @@ FUNCTION_BLOCK CyclicOperations
 		i_Rec_Versuche := 0;
 	END_IF;
         
-	IF Instance.b_Enable_Com AND NOT Instance.b_init AND i_Send_Versuche <= 3 AND i_Rec_Versuche <= 3 AND NOT FB_DebugCom.error THEN
+	IF Instance.b_Enable_Com AND NOT Instance.b_init AND i_Rec_Versuche <= 3 AND NOT FB_DebugCom.error THEN
 		b_Enable := TRUE ;
 	ELSE
 		b_Enable := FALSE ;
@@ -210,12 +175,11 @@ FUNCTION_BLOCK CyclicOperations
 						);
 						CASE FB_ConvertReceivedata.i_Telegramm_Nr OF
                                 
-							11: b_Packet_Quit := FB_ConvertHeader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                                
-							12: b_Packet_Quit := FB_ConvertHeader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                                
-							13: b_Packet_Quit := FB_ConvertHeader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
-                               
+							11, 12, 13:
+								b_Packet_Quit := FB_ConvertHeader.b_Data_Ok AND FB_ConvertReceivedata.b_Data_Ok;
+								IF b_Packet_Quit THEN
+									MarkTelegramAcknowledged(usi_lfd_Nr := usi_Lfd_Nr_Rec, Window := Window);
+								END_IF;
 						END_CASE;
 						ui_pointer_Data_in := 0 ;
 						i_Rec_Versuche := 0;

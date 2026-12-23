@@ -66,6 +66,42 @@ FUNCTION MakeSendData
     MakeSendData := 0;
 END_FUNCTION
     
+FUNCTION MarkTelegramAcknowledged
+
+	FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+		IF Window.Slots[ui_Temp].b_InUse AND Window.Slots[ui_Temp].usi_lfd_Nr = usi_lfd_Nr THEN
+			Window.Slots[ui_Temp].b_InUse := FALSE;
+			Window.Slots[ui_Temp].b_Resend := FALSE;
+		END_IF;
+	END_FOR;
+	// Fenster bis zum ältesten noch offenen Telegramm weiterschieben
+	WHILE Window.ui_Used > 0 AND NOT Window.Slots[Window.ui_Base].b_InUse DO
+		Window.ui_Base := (Window.ui_Base + 1) MOD ui_Window_Size;
+		Window.ui_Used := Window.ui_Used - 1;
+	END_WHILE;
+	MarkTelegramAcknowledged := 0;
+END_FUNCTION
+    
+FUNCTION ResendOpenTelegrams
+
+	FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+		Window.Slots[ui_Temp].b_Resend := Window.Slots[ui_Temp].b_InUse;
+	END_FOR;
+	ResendOpenTelegrams := 0;
+END_FUNCTION
+    
+FUNCTION FindResendSlot
+
+	FindResendSlot := ui_Window_Size;
+	FOR ui_Temp := 0 TO ui_Window_Size - 1 DO
+		ui_Slot := (Window.ui_Base + ui_Temp) MOD ui_Window_Size;
+		IF Window.Slots[ui_Slot].b_Resend THEN
+			FindResendSlot := ui_Slot;
+			EXIT;
+		END_IF;
+	END_FOR;
+END_FUNCTION
+    
 FUNCTION_BLOCK ConvertHeader
 
 	//Telegrammlaufnummer
