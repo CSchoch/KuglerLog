@@ -1,0 +1,69 @@
+﻿NAMESPACE _GLIB
+FUNCTION "RetryTimedOutPackets" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      b_Sending : Bool;
+   END_VAR
+
+   VAR_OUTPUT 
+      u16SendDataLength : UInt;
+   END_VAR
+
+   VAR_IN_OUT 
+      Window : S_DebugWindowType;
+      b_Communicate : Bool;
+      SendBuffer : Array[0.._.DebugMaxSendDataSize] of Byte;
+      b_AbortCommunication : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      t_CurrentTime : Time;
+      i_Temp : UInt;
+      ui_SlotIndex : UInt;
+      t_ElapsedTime : Time;
+   END_VAR
+
+
+BEGIN
+	
+	IF #Window.WindowUsed <= 0 OR #b_Sending OR #b_Communicate THEN
+	    RETURN;
+	END_IF;
+	
+	#t_CurrentTime := TIME_TCK();
+	
+	// Check each active slot in the window
+	FOR #i_Temp := 0 TO _.DebugMaxWindowSize - 1 DO
+	    #ui_SlotIndex := (#Window.WindowBase + #i_Temp) MOD _.DebugMaxWindowSize;
+	    
+	    IF #Window.WindowSlots[#ui_SlotIndex].InUse THEN
+	        // Check if packet has timed out
+	        #t_ElapsedTime := #t_CurrentTime - #Window.WindowSlots[#ui_SlotIndex].SendTime;
+	        
+	        IF #t_ElapsedTime > _.DebugRetryTimeout THEN
+	            // Check retry count
+	            IF #Window.WindowSlots[#ui_SlotIndex].RetryCount < _.DebugMaxRetries THEN
+	                // Resend the packet
+	                #SendBuffer := #Window.WindowSlots[#ui_SlotIndex].Data;
+	                #u16SendDataLength := #Window.WindowSlots[#ui_SlotIndex].DataLength;
+	                
+	                // Update retry count and timestamp
+	                #Window.WindowSlots[#ui_SlotIndex].RetryCount := #Window.WindowSlots[#ui_SlotIndex].RetryCount + 1;
+	                #Window.WindowSlots[#ui_SlotIndex].SendTime := #t_CurrentTime;
+	                
+	                // Send the data
+	                #b_Communicate := TRUE;
+	                RETURN;
+	            ELSE
+	                // Max retries reached, abort communication
+	                #b_AbortCommunication := TRUE;
+	                RETURN;
+	            END_IF;
+	        END_IF;
+	    END_IF;
+	END_FOR;
+	
+END_FUNCTION
+END_NAMESPACE
+

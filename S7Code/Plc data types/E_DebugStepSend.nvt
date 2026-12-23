@@ -1,0 +1,10 @@
+﻿NAMESPACE _GLIB
+	TYPE
+	    {PUBLISHED := 'TRUE'}  
+        E_DebugStepSend : USInt
+        (
+            WaitForActivate:= 1,
+            SendData := 2
+        );
+	END_TYPE
+END_NAMESPACE

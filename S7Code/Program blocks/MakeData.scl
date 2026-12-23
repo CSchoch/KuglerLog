@@ -1,0 +1,84 @@
+﻿NAMESPACE _GLIB
+FUNCTION "MakeData" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+//======= MakeData ===========================================================
+// Funktion         : Diese Funktion konvertiert den Debugtext in ein Bytearray 
+//                    
+// Eingansparameter : 
+//
+// Durchgangsparameter : 
+//               Data            : Datengrundlage (s_DebugDataType)
+//           aby_Result          : Ergebnis (ARRAY[0..ui_Max_Send_DataSize-1] OF BYTE)
+//
+// R�ckgabewert : 
+// 
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :   
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//---------------------------------------------------------------------------------------- 
+   VAR_IN_OUT 
+      iq_Data : S_DebugDataType;   // Datengrundlage
+      iq_Result : Array[0.._.DebugMaxSendDataSize] of Byte;   // Ergebnis
+   END_VAR
+
+   VAR_TEMP 
+      IntTemp : Int;
+      ByteTemp : Byte;
+      Pos : DInt;
+      IntReturn : Int;
+      DintTemp : UDInt;
+      UintTemp : UInt;
+   END_VAR
+
+
+BEGIN
+	// Zeit
+	#Pos := 0;
+	#DintTemp := SWAP(#iq_Data."Time");
+	#IntReturn := Serialize(SRC_VARIABLE := #DintTemp, DEST_ARRAY => #iq_Result, POS := #Pos);
+	// Trennbyte
+	#ByteTemp := 16#2e;
+	#iq_Result[#Pos] := #ByteTemp;
+	#Pos := #Pos + 1;
+	// Datum
+	#DintTemp := SWAP(DATE_TO_DWORD(#iq_Data."Date") - DATE_TO_DWORD(D#1991-12-31));
+	#IntReturn := Serialize(SRC_VARIABLE := #DintTemp, DEST_ARRAY => #iq_Result, POS := #Pos);
+	// Trennbyte
+	#ByteTemp := 16#2e;
+	#iq_Result[#Pos] := #ByteTemp;
+	#Pos := #Pos + 1;
+	// Text
+	FOR #IntTemp := 1 TO 80 DO
+	    #iq_Result[#Pos] := #iq_Data.Description[#IntTemp];
+	    #Pos := #Pos + 1;
+	END_FOR;
+	
+	IF #iq_Data.DataType = E_DebugDataType#DebugData THEN
+	    // Trennbyte
+	    #ByteTemp := 16#2e;
+	    #iq_Result[#Pos] := #ByteTemp;
+	    #Pos := #Pos + 1;
+	    // Datentyp
+	    #UintTemp := SWAP(#iq_Data.DataArrayType);
+	    #IntReturn := Serialize(SRC_VARIABLE := #UintTemp, DEST_ARRAY => #iq_Result, POS := #Pos);
+	    // Trennbyte
+	    #ByteTemp := 16#2e;
+	    #iq_Result[#Pos] := #ByteTemp;
+	    #Pos := #Pos + 1;
+	    
+	    // Daten
+	    FOR #IntTemp := 0 TO UINT_TO_INT(#iq_Data.DataSize) - 1 DO
+	        #iq_Result[#IntTemp + #Pos] := #iq_Data.Data[#IntTemp];
+	    END_FOR;
+	END_IF;
+	
+	
+END_FUNCTION
+END_NAMESPACE
+

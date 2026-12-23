@@ -1,0 +1,9 @@
+﻿NAMESPACE _GLIB
+    TYPE
+        { S7_UnitAccess := "Published" }
+        S_SendDataType : STRUCT
+        Data : Array[0.._.DebugMaxSendDataSize] of Byte;
+        Size : Byte;
+        END_STRUCT;
+    END_TYPE
+END_NAMESPACE

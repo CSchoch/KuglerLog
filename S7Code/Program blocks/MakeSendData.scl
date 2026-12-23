@@ -1,0 +1,77 @@
+﻿NAMESPACE _GLIB
+FUNCTION "MakeSendData" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+//======= MakeSendData ===========================================================
+// Funktion         : Diese Funktion setzt den Header und Footer an die Nutdaten 
+//                    
+// Eingansparameter : 
+//               ui_DataLength      : genutzte �bergabedatenl�nge (UINT)
+//               i_lfd_Nr           : Telegrammlaufnummer (INT)
+//
+// Durchgangsparameter :
+//               aby_SourceData     : Datenarray (ARRAY[0..ui_Max_Send_DataSize] OF BYTE)
+//               aby_Result         : Datenarray (ARRAY[0..LCOM_SEND_DATA_LENGTH - 1] OF BYTE)
+//
+// R�ckgabewert : 
+// 
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :   
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//----------------------------------------------------------------------------------------   
+   VAR_INPUT 
+      i_DataLength : UInt;
+      i_LfdNr : Byte;
+      i_TelegrammType : Int;
+   END_VAR
+
+   VAR_IN_OUT 
+      iq_SourceData : Array[0.._.DebugMaxSendDataSize] of Byte;
+      iq_Result : Array[0.._.DebugMaxSendDataSize] of Byte;
+   END_VAR
+
+   VAR_TEMP 
+      "Pointer" : UInt;
+      ByteTemp : Byte;
+      Pos : DInt;
+      IntResult : Int;
+   END_VAR
+
+
+BEGIN
+	// Startzeichen
+	#Pos := 0;
+	#ByteTemp := 16#02;
+	#iq_Result[#Pos] := #ByteTemp;
+	#Pos := #Pos + 1;
+	// Telegrammlaufnummer
+	#iq_Result[#Pos] := #i_LfdNr;
+	#Pos := #Pos + 1;
+	// Trennbyte
+	#ByteTemp := 16#2E;
+	#iq_Result[#Pos] := #ByteTemp;
+	#Pos := #Pos + 1;
+	// Telegrammtyp                      
+	#IntResult := Serialize(SRC_VARIABLE := #i_TelegrammType, DEST_ARRAY => #iq_Result, POS := #Pos);
+	// Trennbyte
+	#ByteTemp := 16#2E;
+	#iq_Result[#Pos] := #ByteTemp;
+	#Pos := #Pos + 1;
+	
+	// Daten einfügen
+	FOR #Pointer := 0 TO MIN(IN1 := #i_DataLength, IN2 := _.DebugMaxSendDataSize - 7) - 1 DO
+	    #iq_Result[#Pos] := #iq_SourceData[#Pointer];
+	    #Pos := #Pos + 1;
+	END_FOR;
+	
+	// Endzeichen
+	#iq_Result[#Pos] := 16#03;
+	
+END_FUNCTION
+END_NAMESPACE
+

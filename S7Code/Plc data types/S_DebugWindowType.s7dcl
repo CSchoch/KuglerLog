@@ -1,0 +1,14 @@
+﻿NAMESPACE _GLIB
+    TYPE
+        { S7_UnitAccess := "Unpublished" }
+        S_DebugWindowType : STRUCT
+        { S7_Setpoint := "False" }
+        WindowSlots : Array[0.._.DebugWindowSize] of S_DebugWindowSlotType;
+        WindowSize : UInt;
+        WindowBase : UInt;
+        WindowUsed : UInt;
+        WindowFull : Bool;
+        FreeSlots : UInt;
+        END_STRUCT;
+    END_TYPE
+END_NAMESPACE

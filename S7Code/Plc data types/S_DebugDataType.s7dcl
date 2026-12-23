@@ -1,0 +1,14 @@
+﻿NAMESPACE _GLIB
+    TYPE
+        { S7_UnitAccess := "Published" }
+        S_DebugDataType : STRUCT
+        "DataType" : E_DebugDataType;
+        DataSize : UInt;
+        "Time" : Time_Of_Day;
+        "Date" : Date;
+        Description : String[80];
+        DataArrayType : Int;
+        Data : Array[0.._.DebugDataLengthPureData] of Byte;
+        END_STRUCT;
+    END_TYPE
+END_NAMESPACE

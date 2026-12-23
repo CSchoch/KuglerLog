@@ -1,0 +1,11 @@
+﻿NAMESPACE _GLIB
+ORGANIZATION_BLOCK "ComDebugTask"
+TITLE = "Main Program Sweep (Cycle)"
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+
+BEGIN
+	ComDebugInstance();
+END_ORGANIZATION_BLOCK
+END_NAMESPACE
+

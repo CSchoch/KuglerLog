@@ -1,0 +1,10 @@
+﻿NAMESPACE _GLIB
+	TYPE
+		{PUBLISHED := 'TRUE'} 
+        E_DebugDataType : USInt 
+        (
+            DebugString := 0,
+            DebugData := 1
+        );  
+	END_TYPE
+END_NAMESPACE

@@ -1,0 +1,22 @@
+﻿NAMESPACE _GLIB
+FUNCTION "UpdateWindowSate" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_IN_OUT 
+      iq_Window : S_DebugWindowType;
+   END_VAR
+
+
+BEGIN
+	// This function will be called during each cycle to update window status
+	// based on received acknowledgments
+	
+	// Calculate how many slots are now free
+	#iq_Window.FreeSlots := #iq_Window.WindowSize - #iq_Window.WindowUsed;
+	
+	// Debug information
+	#iq_Window.WindowFull := (#iq_Window.WindowUsed >= #iq_Window.WindowSize);
+	
+END_FUNCTION
+END_NAMESPACE
+
