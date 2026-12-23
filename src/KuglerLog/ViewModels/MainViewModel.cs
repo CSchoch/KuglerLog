@@ -84,7 +84,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly System.Timers.Timer _memoryCheckTimer;
     private readonly DispatcherTimer _autoSaveTimer;
     private Task _usbCopy = Task.CompletedTask;
-    private DateTime _lastAutoSave = DateTime.Today;
+    private DateTime _nextAutoSave = NextAutoSave(DateTime.Now);
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -433,11 +433,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RetrySave();
 
         var now = DateTime.Now;
-        if (now.Hour == 2 && now.Date != _lastAutoSave)
-        {
-            _lastAutoSave = now.Date;
-            ExportAndClear();
-        }
+        if (now < _nextAutoSave) return;
+        _nextAutoSave = NextAutoSave(now);
+        ExportAndClear();
+    }
+
+    /// <summary>The next 02:00 after the given time.</summary>
+    internal static DateTime NextAutoSave(DateTime now)
+    {
+        var today = now.Date.AddHours(2);
+        return now < today ? today : today.AddDays(1);
     }
 
     // ── Apply command-line settings ───────────────────────────────────────────
