@@ -319,7 +319,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex) { error = ex.Message; }
 
         string firstLine = error.Split('\n')[0].TrimEnd();
-        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, $"Decoder {path}: {firstLine}",
+        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, $"Decoder: {firstLine} ({path})",
                                  error.Contains('\n') ? error : "", 0,
                                  EntryType.App | EntryType.Error, ShowDate));
         return false;
