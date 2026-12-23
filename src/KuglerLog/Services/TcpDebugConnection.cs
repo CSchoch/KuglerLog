@@ -41,9 +41,12 @@ public sealed class TcpDebugConnection : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _connectionTask;
 
-    // Last telegram handled. The PLC resends it unchanged when an ACK got lost, possibly after
+    private const int MaxBusyMs = 50; // longest time without a break for the window
+
+    // Last telegrams handled. The PLC resends them unchanged when an ACK got lost, possibly after
     // a reconnect, so this is kept across connections.
-    private byte[]? _lastTelegram;
+    private const int RecentTelegramCount = 32; // twice the largest send window
+    private readonly Queue<byte[]> _recentTelegrams = new();
 
     private bool _showDate;
     // Prevents raising ConnectionStatusChanged(false) more than once when already disconnected
@@ -197,6 +200,7 @@ public sealed class TcpDebugConnection : IDisposable
     {
         var headerBuf = new byte[HEADER_SIZE];
         var singleByte = new byte[1];
+        long busySince = Environment.TickCount64;
         while (!token.IsCancellationRequested)
         {
             // ── Step 1: sync to next STX byte ──────────────────────────
@@ -229,9 +233,11 @@ public sealed class TcpDebugConnection : IDisposable
             var payload = new byte[payloadSize + 1]; // +1 for ETX
             await ReadExactAsync(payload, 0, payload.Length, token);
 
-            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it
+            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it.
+            // The S7 blocks end data telegrams one byte early, but send the full length.
             bool etxFound = payload[payloadSize] == ETX
-                            || (telegramType == 4 && payload[payloadSize - 2] == ETX);
+                            || (telegramType == 4 && payload[payloadSize - 2] == ETX)
+                            || (telegramType == 3 && payload[payloadSize - 1] == ETX);
             if (!etxFound)
             {
                 // Frame boundary is lost — do not process or ACK, re-sync on next STX
@@ -240,21 +246,30 @@ public sealed class TcpDebugConnection : IDisposable
             }
 
             // ── Step 4: parse, raise, ACK ──────────────────────────────
-            // A resent telegram is only ACKed again. The whole telegram is compared, not just
-            // the sequence number, because the PLC restarts its numbering on every connection.
+            // A resent telegram is only ACKed again. The S7 blocks send up to 15 telegrams before
+            // the first answer, so it need not be the last one. The whole telegram is compared, not
+            // just the sequence number, because the PLC restarts its numbering on every connection.
             // Sequence number 0 means the sender does not number its telegrams.
             byte[] telegram = [.. headerBuf, .. payload];
-            bool isResend = seq != 0 && _lastTelegram is not null
-                            && telegram.AsSpan().SequenceEqual(_lastTelegram);
+            bool isResend = seq != 0 && _recentTelegrams.Any(t => telegram.AsSpan().SequenceEqual(t));
             if (!isResend)
             {
                 var entry = await ParseTelegramAsync(telegramType, payload);
                 EntryReceived?.Invoke(this, entry);
                 EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
-                _lastTelegram = telegram;
+                _recentTelegrams.Enqueue(telegram);
+                if (_recentTelegrams.Count > RecentTelegramCount) _recentTelegrams.Dequeue();
             }
 
             await SendAckAsync(seq, telegramType, token);
+
+            // This runs on the UI thread, and reading does not wait while data is already there.
+            // Without a break the window would freeze until the PLC stops sending.
+            if (Environment.TickCount64 - busySince > MaxBusyMs)
+            {
+                await Task.Delay(1, token);
+                busySince = Environment.TickCount64;
+            }
         }
     }
 
