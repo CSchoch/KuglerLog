@@ -21,6 +21,13 @@ public partial class App : Application
             win.Title = $"Kugler Log – {args.WindowTitle}";
 
         win.Show();
+
+        // Log unexpected errors and keep running, as the Delphi version did
+        DispatcherUnhandledException += (_, error) =>
+        {
+            vm.AddMessage($"Unerwarteter Fehler: {error.Exception.Message}", isError: true, error.Exception.ToString());
+            error.Handled = true;
+        };
     }
 }
 

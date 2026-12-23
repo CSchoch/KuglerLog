@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using KuglerLog.Models;
 using KuglerLog.ViewModels;
 
@@ -19,6 +21,8 @@ public partial class MainWindow : Window
         _usb.UsbArrived += (_, d) => vm.OnUsbArrived(d);
         _usb.UsbRemoved += (_, d) => vm.OnUsbRemoved(d);
 
+        vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
+
         Loaded += OnLoaded;
         Closed += OnClosed;
     }
@@ -33,6 +37,37 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _vm.Dispose();
+    }
+
+    // ── Follow new entries ────────────────────────────────────────────────────
+
+    // On while the list is scrolled to its end. Scrolling up turns it off to read older
+    // entries, scrolling back to the end turns it on again.
+    private bool _followNewest = true;
+    private bool _scrollPending;
+
+    private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.ViewportHeightChange != 0)
+        {
+            ScrollToNewest(); // window resized
+            return;
+        }
+        bool scrolledByUser = e.ExtentHeightChange == 0 || (e.ExtentHeightChange > 0 && e.VerticalChange < 0);
+        if (scrolledByUser && e.VerticalChange != 0)
+            _followNewest = e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 1;
+    }
+
+    /// <summary>Scrolls once after all pending changes, not for every single entry.</summary>
+    private void ScrollToNewest()
+    {
+        if (!_followNewest || _scrollPending) return;
+        _scrollPending = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _scrollPending = false;
+            if (_followNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
+        });
     }
 
     // ── Double-click → Data Display ───────────────────────────────────────────
@@ -60,9 +95,9 @@ public partial class MainWindow : Window
         {
             Filter      = "XML Dateien (*.xml)|*.xml|Alle Dateien (*.*)|*.*",
             Title       = "Import",
-            Multiselect = false
+            Multiselect = true
         };
         if (ofd.ShowDialog(this) != true) return;
-        _ = _vm.ImportXmlAsync(ofd.FileName);
+        _ = _vm.ImportXmlAsync(ofd.FileNames);
     }
 }

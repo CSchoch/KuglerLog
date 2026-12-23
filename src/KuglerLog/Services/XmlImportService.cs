@@ -34,21 +34,22 @@ public static class XmlImportService
 
     private enum ParseState { Idle, InDataArray, InStruct, InByteArray }
 
-    public static List<LogEntry> Import(string filePath, bool showDate)
+    /// <summary>
+    /// Reads an export file. Data records are turned into text by the decoder; raw hex is the
+    /// fallback. Runs the decoder on the calling thread, only the file is read in the background.
+    /// </summary>
+    public static async Task<List<LogEntry>> ImportAsync(
+        string filePath, bool showDate, Func<int, byte[], Task<string>> decoder)
     {
-        var doc = XDocument.Load(filePath);
-        return ParseDocument(doc, showDate);
+        var records = await Task.Run(() => ParseDocument(XDocument.Load(filePath)));
+        var entries = new List<LogEntry>(records.Count);
+        foreach (var record in records) entries.Add(await BuildEntryAsync(record, showDate, decoder));
+        return entries;
     }
 
-    public static List<LogEntry> ImportFromString(string xml, bool showDate)
+    private static List<ImportRecord> ParseDocument(XDocument doc)
     {
-        var doc = XDocument.Parse(xml);
-        return ParseDocument(doc, showDate);
-    }
-
-    private static List<LogEntry> ParseDocument(XDocument doc, bool showDate)
-    {
-        var results = new List<LogEntry>();
+        var results = new List<ImportRecord>();
         var state   = ParseState.Idle;
 
         ImportRecord? current = null;
@@ -86,7 +87,7 @@ public static class XmlImportService
                     else if (name == "Struct" && !string.IsNullOrEmpty(elIdx))
                     {
                         // Finalize previous struct, start new
-                        if (current is not null) results.Add(BuildEntry(current, showDate));
+                        if (current is not null) results.Add(current);
                         current = new ImportRecord();
                     }
                     break;
@@ -102,13 +103,13 @@ public static class XmlImportService
                     else if (name == "Struct" && !string.IsNullOrEmpty(elIdx))
                     {
                         // End of byte array, new struct
-                        if (current is not null) results.Add(BuildEntry(current, showDate));
+                        if (current is not null) results.Add(current);
                         current = new ImportRecord();
                         state = ParseState.InStruct;
                     }
                     else if (name == "Array" && elName == "Data")
                     {
-                        if (current is not null) results.Add(BuildEntry(current, showDate));
+                        if (current is not null) results.Add(current);
                         current = null;
                         state = ParseState.InDataArray;
                     }
@@ -117,7 +118,7 @@ public static class XmlImportService
         }
 
         // Flush last record
-        if (current is not null) results.Add(BuildEntry(current, showDate));
+        if (current is not null) results.Add(current);
 
         // Reverse to restore original PLC order (Delphi version also reversed the list)
         results.Reverse();
@@ -182,22 +183,18 @@ public static class XmlImportService
         return DateTime.Today;
     }
 
-    private static LogEntry BuildEntry(ImportRecord rec, bool showDate)
+    private static async Task<LogEntry> BuildEntryAsync(
+        ImportRecord rec, bool showDate, Func<int, byte[], Task<string>> decoder)
     {
-        var devTime = rec.Date.Date + rec.TimeOfDay;
-        bool isBinary = rec.DataType == 1; // dtData = 1 in TDataType enum
-        string dataStr = "";
-        if (isBinary && rec.DataSize > 0)
+        string data = "";
+        if (rec.DataType == 1) // E_DATA; other records have no data
         {
-            var sb = new System.Text.StringBuilder((int)rec.DataSize * 4);
-            for (int i = 0; i < (int)rec.DataSize && i < DATA_SIZE; i++)
-                sb.Append($"[{rec.BinaryData[i]:X2}]");
-            dataStr = sb.ToString();
+            data = await decoder(rec.BinaryDataType, rec.BinaryData);
+            if (string.IsNullOrEmpty(data))
+                data = LogEntry.ToHex(rec.BinaryData.AsSpan(0, (int)Math.Min(rec.DataSize, DATA_SIZE)));
         }
-
-        var entryType = isBinary ? EntryType.Binary : EntryType.App;
-        return LogEntry.Create(DateTime.Now, devTime, rec.Description, dataStr,
-                               isBinary ? 3 : 2, entryType, showDate);
+        return LogEntry.Create(DateTime.Now, rec.Date.Date + rec.TimeOfDay, rec.Description, data,
+                               2, EntryType.Controller, showDate);
     }
 
     private sealed class ImportRecord

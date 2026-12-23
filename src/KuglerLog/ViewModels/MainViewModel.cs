@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KuglerLog.Helpers;
 using KuglerLog.Models;
 using KuglerLog.Services;
 
@@ -47,7 +48,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _searchText = "";
     [ObservableProperty] private SearchScope _searchScope = SearchScope.All;
     [ObservableProperty] private bool _filterController = true;
-    [ObservableProperty] private bool _filterBinary = true;
+    [ObservableProperty] private bool _filterBinary; // raw telegram bytes, hidden as in Delphi
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
 
@@ -86,6 +87,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly System.Timers.Timer _memoryCheckTimer;
     private readonly DispatcherTimer _autoSaveTimer;
+    private Task _usbCopy = Task.CompletedTask;
     private DateTime _lastAutoSave = DateTime.Today;
 
     // ── Constructor ───────────────────────────────────────────────────────────
@@ -139,9 +141,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // Rebuild pre-formatted strings for all existing entries
         for (int i = 0; i < _allEntries.Count; i++)
         {
-            var e = _allEntries[i];
-            _allEntries[i] = LogEntry.Create(e.Added, e.DeviceTime, e.Text, e.Data,
-                                              e.TelegramType, e.EntryType, value);
+            _allEntries[i] = _allEntries[i].WithDate(value);
         }
         _ = ApplyFilterAsync();
     }
@@ -156,6 +156,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsConnectionRequested = false;
             await _tcp.DisconnectAsync();
             StatusText = "Nicht verbunden";
+            AddMessage("Verbindung beendet", isError: false);
         }
         else
         {
@@ -178,6 +179,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
             _allEntries.Clear();
         FilteredEntries.Clear();
+
+        if (UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
+    }
+
+    /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
+    private async Task CopyToUsbAsync(char drive)
+    {
+        if (!_usbCopy.IsCompleted) return; // still busy with the previous export
+        StatusText = $"Kopiere Protokoll nach {drive}:…";
+        var copy = Task.Run(() => _csv.CopyToUsb(drive));
+        _usbCopy = copy;
+        try
+        {
+            string target = await copy;
+            StatusText = $"Protokoll nach {target} kopiert";
+            AddMessage(StatusText, isError: false);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"USB-Export auf {drive}: fehlgeschlagen";
+            AddMessage($"{StatusText}: {FileErrorText.Describe(ex)}", isError: true);
+        }
     }
 
     /// <summary>Writes pending entries in order. Returns false if some are still pending.</summary>
@@ -191,24 +214,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    [RelayCommand]
-    private void CopyToUsb()
-    {
-        if (UsbDrive.HasValue)
-            _csv.CopyToUsb(UsbDrive.Value);
-    }
-
     // ── Entry received ────────────────────────────────────────────────────────
 
     private void OnEntryReceived(object? sender, LogEntry entry)
     {
+        // On the UI thread this runs at once, so the entry is saved before it is ACKed
+        RunOnUi(() => AddEntry(entry));
+    }
+
+    private static void RunOnUi(Action action)
+    {
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null) return;
-
-        // Handle directly when already on the UI thread, so the entry is saved before it is ACKed
-        if (dispatcher.CheckAccess()) AddEntry(entry);
-        else dispatcher.InvokeAsync(() => AddEntry(entry));
+        if (dispatcher.CheckAccess()) action();
+        else dispatcher.InvokeAsync(action);
     }
+
+    /// <summary>Adds an entry of the program itself, such as a connection message or an error.</summary>
+    public void AddMessage(string text, bool isError, string details = "") =>
+        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, text.ReplaceLineEndings(" "), details, 0,
+                                 isError ? EntryType.App | EntryType.Error : EntryType.App, ShowDate));
 
     private void AddEntry(LogEntry entry)
     {
@@ -220,7 +245,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 _allEntries.RemoveRange(0, 50_000);
         }
 
-        _unsaved.Enqueue(entry);
+        if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
         SaveUnsaved();
         if (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
 
@@ -287,15 +312,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Import ────────────────────────────────────────────────────────────────
 
-    public async Task ImportXmlAsync(string filePath)
+    /// <summary>Imports export files. A file that cannot be read is reported as an error entry.</summary>
+    public async Task ImportXmlAsync(params string[] filePaths)
     {
-        // Parse off the UI thread — XML files can be large
-        var entries = await Task.Run(() => XmlImportService.Import(filePath, ShowDate));
-        lock (_allEntriesLock)
-            _allEntries.AddRange(entries);
-        foreach (var entry in entries) _unsaved.Enqueue(entry);
-        SaveUnsaved();
-        await ApplyFilterAsync();
+        foreach (string path in filePaths)
+        {
+            try
+            {
+                var entries = await XmlImportService.ImportAsync(path, ShowDate, _decoder.ExecuteAsync);
+                if (entries.Count == 0) throw new InvalidDataException("Die Datei enthält keine Protokolleinträge");
+                foreach (var entry in entries) AddEntry(entry);
+            }
+            catch (Exception ex)
+            {
+                AddMessage($"Import: {FileErrorText.Describe(ex)} ({path})", isError: true);
+            }
+        }
     }
 
     // ── Decoder ───────────────────────────────────────────────────────────────
@@ -319,9 +351,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex) { error = ex.Message; }
 
         string firstLine = error.Split('\n')[0].TrimEnd();
-        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, $"Decoder: {firstLine} ({path})",
-                                 error.Contains('\n') ? error : "", 0,
-                                 EntryType.App | EntryType.Error, ShowDate));
+        AddMessage($"Decoder: {firstLine} ({path})", isError: true, error.Contains('\n') ? error : "");
         return false;
     }
 
@@ -332,16 +362,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnConnectionStatusChanged(object? sender, bool connected)
     {
-        Application.Current?.Dispatcher.InvokeAsync(() =>
+        RunOnUi(() =>
         {
             IsConnected = connected;
             StatusText  = connected ? $"Verbunden mit {IpAddress}:{Port}" : "Nicht verbunden";
         });
     }
 
-    private void OnStatusMessage(object? sender, string msg)
+    private void OnStatusMessage(object? sender, StatusEventArgs e)
     {
-        Application.Current?.Dispatcher.InvokeAsync(() => StatusText = msg);
+        RunOnUi(() =>
+        {
+            StatusText = e.Text;
+            // Retries that keep failing for the same reason would flood the log
+            if (!e.IsRepeat) AddMessage(e.Text, e.IsError);
+        });
     }
 
     // ── USB ───────────────────────────────────────────────────────────────────
@@ -350,7 +385,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         UsbDrive      = drive;
         UsbDriveLabel = $"Export ({drive}:)";
-        _csv.CopyToUsb(drive);
     }
 
     public void OnUsbRemoved(char drive)
@@ -409,6 +443,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _searchDebounceTimer.Stop();
         _autoSaveTimer.Stop();
         _tcp.Dispose();
+        if (UsbDrive is { } drive)
+        {
+            // Closing exports to the USB drive as well, so wait until the files are complete
+            try
+            {
+                SaveUnsaved();
+                try { _usbCopy.Wait(); } catch (AggregateException) { /* already reported */ }
+                _csv.CopyToUsb(drive);
+            }
+            catch (Exception ex) { AddMessage($"USB-Export auf {drive}: fehlgeschlagen: {FileErrorText.Describe(ex)}", isError: true); }
+        }
         SaveUnsaved();
         _csv.Dispose();
         _memoryCheckTimer.Dispose();

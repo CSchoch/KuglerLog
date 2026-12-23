@@ -84,16 +84,17 @@
                   VirtualizingPanel.CacheLengthUnit="Page"
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Extended"
+                  ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>
                 <GridView>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
-                                    Width="140"/>
+                                    Width="150"/>
                     <GridViewColumn Header="Zeit"
                                     DisplayMemberBinding="{Binding DeviceTimeFormatted}"
-                                    Width="110"/>
+                                    Width="150"/>
                     <GridViewColumn Header="Text"
                                     DisplayMemberBinding="{Binding Text}"
                                     Width="280"/>
@@ -142,7 +143,7 @@
                     Content="{Binding UsbDriveLabel}"
                     Command="{Binding ExportAndClearCommand}"
                     Width="100" Margin="4,2"
-                    ToolTip="Protokolldatei schreiben und Liste leeren"/>
+                    ToolTip="Liste leeren und das Protokoll auf den angezeigten USB-Stick kopieren"/>
 
             <!-- Status -->
             <StatusBar Grid.Column="2" MinWidth="160">
