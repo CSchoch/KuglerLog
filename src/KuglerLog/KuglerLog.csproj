@@ -9,9 +9,9 @@
     <AssemblyName>KuglerLog</AssemblyName>
     <RootNamespace>KuglerLog</RootNamespace>
     <ApplicationIcon>../../Images/Main.ico</ApplicationIcon>
-    <Version>1.5.1</Version>
-    <AssemblyVersion>1.5.1.0</AssemblyVersion>
-    <FileVersion>1.5.1.0</FileVersion>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
     <Copyright>C.Schoch</Copyright>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>x64;x86</Platforms>
