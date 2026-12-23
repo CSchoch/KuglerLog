@@ -229,9 +229,11 @@ public sealed class TcpDebugConnection : IDisposable
             var payload = new byte[payloadSize + 1]; // +1 for ETX
             await ReadExactAsync(payload, 0, payload.Length, token);
 
-            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it
+            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it.
+            // The S7 blocks end data telegrams one byte early, but send the full length.
             bool etxFound = payload[payloadSize] == ETX
-                            || (telegramType == 4 && payload[payloadSize - 2] == ETX);
+                            || (telegramType == 4 && payload[payloadSize - 2] == ETX)
+                            || (telegramType == 3 && payload[payloadSize - 1] == ETX);
             if (!etxFound)
             {
                 // Frame boundary is lost — do not process or ACK, re-sync on next STX
