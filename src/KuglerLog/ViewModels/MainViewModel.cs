@@ -10,15 +10,6 @@ using KuglerLog.Services;
 
 namespace KuglerLog.ViewModels;
 
-public enum SearchScope
-{
-    All = 0,
-    Added = 1,
-    Time = 2,
-    Text = 3,
-    Type = 4
-}
-
 public partial class MainViewModel : ObservableObject, IDisposable
 {
     // ── Services ──────────────────────────────────────────────────────────────
@@ -41,7 +32,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Bound collections ─────────────────────────────────────────────────────
 
-    public ObservableCollection<LogEntry> FilteredEntries { get; } = new();
+    public BulkObservableCollection<LogEntry> FilteredEntries { get; } = new();
 
     // ── Search / filter state ─────────────────────────────────────────────────
 
@@ -54,6 +45,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly DispatcherTimer _searchDebounceTimer;
     private CancellationTokenSource? _filterCts;
+
+    // Entries that arrive while the filter runs in the background; null when it is not running.
+    // UI thread only.
+    private List<LogEntry>? _arrivedWhileFiltering;
 
     // ── Connection state ──────────────────────────────────────────────────────
 
@@ -176,6 +171,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // A filter that is still running would bring the old entries back
+        _filterCts?.Cancel();
+        _arrivedWhileFiltering = null;
+
         lock (_allEntriesLock)
             _allEntries.Clear();
         FilteredEntries.Clear();
@@ -237,57 +236,47 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void AddEntry(LogEntry entry)
     {
+        bool trimmed = false;
         // Single lock covers both Add and the memory guard to avoid TOCTOU
         lock (_allEntriesLock)
         {
             _allEntries.Add(entry);
             if (_allEntries.Count > MaxEntries)
+            {
                 _allEntries.RemoveRange(0, 50_000);
+                trimmed = true;
+            }
         }
 
         if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
         SaveUnsaved();
         if (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
 
-        if (IsEntryVisible(entry))
+        _arrivedWhileFiltering?.Add(entry);
+        if (CurrentFilter().Matches(entry))
             FilteredEntries.Add(entry);
+
+        if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
     }
 
     // ── Filtering ─────────────────────────────────────────────────────────────
 
-    private bool IsEntryVisible(LogEntry e)
-    {
-        if (e.EntryType.HasFlag(EntryType.Controller) && !FilterController) return false;
-        if (e.EntryType.HasFlag(EntryType.Binary)     && !FilterBinary)     return false;
-        if (e.EntryType.HasFlag(EntryType.App)        && !FilterApp)        return false;
-        if (e.EntryType.HasFlag(EntryType.Error)      && !FilterError)      return false;
-
-        string search = SearchText;
-        if (string.IsNullOrEmpty(search)) return true;
-
-        return SearchScope switch
-        {
-            SearchScope.Added => e.AddedFormatted.Contains(search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Time  => e.DeviceTimeFormatted.Contains(search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Text  => e.Text.Contains(search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Type  => e.EntryTypeLabel.Contains(search, StringComparison.OrdinalIgnoreCase),
-            _ => e.AddedFormatted.Contains(search, StringComparison.OrdinalIgnoreCase)
-                 || e.Text.Contains(search, StringComparison.OrdinalIgnoreCase)
-                 || e.EntryTypeLabel.Contains(search, StringComparison.OrdinalIgnoreCase)
-        };
-    }
+    private EntryFilter CurrentFilter() =>
+        new(FilterController, FilterBinary, FilterApp, FilterError, SearchText, SearchScope);
 
     private async Task ApplyFilterAsync()
     {
         _filterCts?.Cancel();
         _filterCts = new CancellationTokenSource();
-        var token = _filterCts.Token;
+        var token   = _filterCts.Token;
+        var filter  = CurrentFilter();
+        var arrived = _arrivedWhileFiltering = new List<LogEntry>();
 
         List<LogEntry> snapshot;
         lock (_allEntriesLock)
             snapshot = new List<LogEntry>(_allEntries);
 
-        List<LogEntry>? filtered = null;
+        List<LogEntry> filtered;
         try
         {
             filtered = await Task.Run(() =>
@@ -296,7 +285,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var e in snapshot)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (IsEntryVisible(e)) result.Add(e);
+                    if (filter.Matches(e)) result.Add(e);
                 }
                 return result;
             }, token);
@@ -305,8 +294,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
-            FilteredEntries.Clear();
-            foreach (var e in filtered!) FilteredEntries.Add(e);
+            if (token.IsCancellationRequested) return; // replaced by a newer filter or cleared
+            _arrivedWhileFiltering = null;
+            FilteredEntries.ReplaceAll(filtered.Concat(arrived.Where(filter.Matches)));
         });
     }
 
@@ -464,6 +454,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
 /// <summary>Parsed command-line arguments</summary>
 public sealed class AppArgs
 {
+    public const string HelpText = """
+        Mögliche Parameter:
+        -IP gefolgt von einem Leerzeichen und der IP-Adresse
+        -Port gefolgt von einem Leerzeichen und dem Port
+        -Path gefolgt von einem Leerzeichen und dem Pfad für das Logfile
+        -AutoConnect Automatisches Verbinden nach dem Programmstart
+        -Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel
+        -Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript
+        -FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien
+        """;
+
+    public bool    ShowHelp    { get; set; }
     public string? Ip          { get; set; }
     public int?    Port        { get; set; }
     public string? Path        { get; set; }
@@ -485,6 +487,7 @@ public sealed class AppArgs
                 case "-name"      when i + 1 < args.Length: result.WindowTitle = args[++i]; break;
                 case "-decoder"   when i + 1 < args.Length: result.DecoderPath = args[++i]; break;
                 case "-filecount" when i + 1 < args.Length: result.FileCount   = int.TryParse(args[++i], out int f) ? f : null; break;
+                case "?" or "-?" or "/?":                    result.ShowHelp    = true; break;
                 case "-autoconnect":                         result.AutoConnect = true; break;
             }
         }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
+using KuglerLog.Models;
 using KuglerLog.ViewModels;
 using KuglerLog.Views;
 
@@ -13,6 +14,9 @@ public partial class App : Application
         base.OnStartup(e);
 
         var args = AppArgs.Parse(e.Args);
+        if (args.ShowHelp)
+            MessageBox.Show(AppArgs.HelpText, "Kugler Log", MessageBoxButton.OK, MessageBoxImage.Information);
+
         var vm   = new MainViewModel();
         vm.ApplyArgs(args);
 
