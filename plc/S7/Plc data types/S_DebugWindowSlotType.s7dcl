@@ -3,6 +3,7 @@
         { S7_UnitAccess := "Unpublished" }
         S_DebugWindowSlotType : STRUCT
         InUse : Bool;
+        Resend : Bool;
         SequenceNumber : USInt;
         SendTime : Time;
         RetryCount : Int;

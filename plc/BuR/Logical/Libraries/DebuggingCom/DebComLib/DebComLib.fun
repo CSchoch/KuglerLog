@@ -12,10 +12,8 @@ FUNCTION_BLOCK CyclicOperations (* *) (*$GROUP=User,$CAT=User,$GROUPICON=User.pn
 		b_Communicate       : BOOL  := FALSE        ;
 		b_DataReceived       : BOOL                 ;
 		b_AbortCommunication: BOOL                  ;
-		b_Acknowledge      : BOOL                   ;
-		b_Enable_Timeout   : BOOL                   ;
 		b_Sending           : BOOL                  ;
-		b_Wait_Ack          : BOOL                  ;
+		b_Send_Pending      : BOOL                  ; (* Sendeauftrag erteilt, Baustein hat noch nicht reagiert *)
 		b_Packet_Quit       : BOOL                  ;
 		b_Data_Fail         : BOOL                  ;
 		u16SendDataLength   : UINT                  ;
@@ -23,19 +21,18 @@ FUNCTION_BLOCK CyclicOperations (* *) (*$GROUP=User,$CAT=User,$GROUPICON=User.pn
 		ui_pointer          : DINT                  ;
 		ui_Packet_Length    : UINT                  ;
 		ui_pointer_Data_in  : UINT                  ; 
-		i_Send_Versuche     : INT                   ;
 		i_Rec_Versuche      : INT                   ;
-		usi_Lfd_Nr_Send      : USINT                  ;
 		usi_Lfd_Nr_Rec       : USINT                  ;
-		rt_Count_Send       : R_TRIG                ;
-        ton_SendCycle       : TON                   ;
+        ton_SendCycle       : TON                   ; (* Wartezeit auf Quittung *)
+        ton_SendPending     : TON                   ;
+        ui_Slot             : UINT                  ; (* Platz im Sendefenster *)
+        Window              : s_DebugWindowType     ; (* Gesendete, noch nicht quittierte Telegramme *)
         i_Temp              : INT                   ;
 		            
 		e_StepSend         : e_DebugStepSend        ;
-		e_OldStepSend      : e_DebugStepSend        ;
             
 		aby_SendBuffer : ARRAY [0..ui_Max_Send_DataSize] OF BYTE;
-		aby_ReceiveBuffer : ARRAY [0..ui_RecDataLength_Quit] OF BYTE;
+		aby_ReceiveBuffer : ARRAY [0..ui_Receive_Buffer_Size] OF BYTE;
 		aby_TempBuffer : ARRAY [0..ui_RecDataLength_Quit] OF BYTE;  
 		aby_Temp : ARRAY[0..ui_Max_Send_DataSize] OF BYTE;
 	END_VAR
@@ -183,6 +180,72 @@ FUNCTION MakeSendData : USINT
 	END_VAR
 			END_FUNCTION
     
+FUNCTION MarkTelegramAcknowledged : USINT
+	(*//======= MarkTelegramAcknowledged ===========================================================
+	// Funktion         : Diese Funktion gibt den Platz des quittierten Telegramms im Sendefenster frei
+	//                    
+	// Eingansparameter : 
+	//               usi_lfd_Nr         : Telegrammlaufnummer der Quittung (USINT)
+	//
+	// Durchgangsparameter :
+	//               Window             : Sendefenster (s_DebugWindowType)
+	//
+	// Rückgabewert : 
+	// 
+	//----------------------------------------------------------------------------------------*)
+	VAR_INPUT
+		usi_lfd_Nr : USINT;
+	END_VAR
+	VAR_IN_OUT
+		Window : s_DebugWindowType;
+	END_VAR
+	VAR
+		ui_Temp : UINT;
+	END_VAR
+END_FUNCTION
+
+FUNCTION ResendOpenTelegrams : USINT
+	(*//======= ResendOpenTelegrams ===========================================================
+	// Funktion         : Diese Funktion merkt alle offenen Telegramme zum erneuten Senden vor
+	//                    
+	// Eingansparameter : 
+	//
+	// Durchgangsparameter :
+	//               Window             : Sendefenster (s_DebugWindowType)
+	//
+	// Rückgabewert : 
+	// 
+	//----------------------------------------------------------------------------------------*)
+	VAR_IN_OUT
+		Window : s_DebugWindowType;
+	END_VAR
+	VAR
+		ui_Temp : UINT;
+	END_VAR
+END_FUNCTION
+
+FUNCTION FindResendSlot : UINT
+	(*//======= FindResendSlot ===========================================================
+	// Funktion         : Diese Funktion sucht das älteste Telegramm, das erneut gesendet werden muss
+	//                    
+	// Eingansparameter : 
+	//
+	// Durchgangsparameter :
+	//               Window             : Sendefenster (s_DebugWindowType)
+	//
+	// Rückgabewert : 
+	//               Platz im Sendefenster, ui_Window_Size wenn kein Telegramm vorgemerkt ist (UINT)
+	// 
+	//----------------------------------------------------------------------------------------*)
+	VAR_IN_OUT
+		Window : s_DebugWindowType;
+	END_VAR
+	VAR
+		ui_Temp : UINT;
+		ui_Slot : UINT;
+	END_VAR
+END_FUNCTION
+
 FUNCTION_BLOCK ConvertHeader
 	(*//======= ConvertHeader ===========================================================
 	// Funktion         : Dieser Funktionsbaustein prüft die empfangenen Headerdaten

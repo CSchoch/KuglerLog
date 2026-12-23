@@ -12,4 +12,8 @@ VAR CONSTANT
 	ui_Max_Send_DataSize        : UINT := ui_SendDataLength_Data; (* Muss gröster Datenlänge entsprechen die gesendet werden soll *)
         
 	ui_Buffer_Size              : UINT := 200; (* Größe des in der Steuerung gehaltenen Logs *) 
+        
+	ui_Window_Size              : UINT := 15;         (* Maximale Anzahl gesendeter Telegramme ohne Quittung *)
+	t_Resend_Timeout            : TIME := T#1000ms;   (* Wartezeit ohne Quittung bis zum erneuten Senden *)
+	ui_Receive_Buffer_Size      : UINT := 128;        (* Muss alle Quittungen eines Fensters aufnehmen können *)
 END_VAR

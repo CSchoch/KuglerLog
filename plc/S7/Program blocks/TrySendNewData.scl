@@ -67,6 +67,7 @@ BEGIN
 	    
 	    // Record packet information in window
 	    #Window.WindowSlots[#ui_SlotIndex].InUse := TRUE;
+	    #Window.WindowSlots[#ui_SlotIndex].Resend := FALSE;
 	    #Window.WindowSlots[#ui_SlotIndex].SequenceNumber := #usi_NextSeqNum;
 	    #Window.WindowSlots[#ui_SlotIndex].SendTime := TIME_TCK();
 	    #Window.WindowSlots[#ui_SlotIndex].RetryCount := 0;
