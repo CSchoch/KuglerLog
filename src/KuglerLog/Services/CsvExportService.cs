@@ -92,7 +92,8 @@ public sealed class CsvExportService
     /// <summary>Opens the file, waiting briefly if another KuglerLog is writing to it right now.</summary>
     private FileStream OpenLogFile()
     {
-        for (int attempt = 1; ; attempt++)
+        long giveUpAt = Environment.TickCount64 + 500;
+        while (true)
         {
             try
             {
@@ -100,9 +101,10 @@ public sealed class CsvExportService
                                       bufferSize: 0);
             }
             // No waiting after an earlier failure, so a file that stays locked does not slow down the program
-            catch (IOException ex) when (FileErrorText.IsInUse(ex) && LastError == "" && attempt < 5)
+            catch (IOException ex) when (FileErrorText.IsInUse(ex) && LastError == ""
+                                       && Environment.TickCount64 < giveUpAt)
             {
-                Thread.Sleep(20);
+                Thread.Sleep(Random.Shared.Next(1, 10)); // random, so two programs do not keep colliding
             }
         }
     }
