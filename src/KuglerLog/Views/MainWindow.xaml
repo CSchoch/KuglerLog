@@ -86,6 +86,7 @@
                   SelectionMode="Extended"
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
                   SelectionChanged="LvLog_SelectionChanged"
+                  SizeChanged="LvLog_SizeChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>
@@ -96,7 +97,8 @@
                     <GridViewColumn Header="Zeit"
                                     DisplayMemberBinding="{Binding DeviceTimeFormatted}"
                                     Width="150"/>
-                    <GridViewColumn Header="Text"
+                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <GridViewColumn x:Name="colText" Header="Text"
                                     DisplayMemberBinding="{Binding Text}"
                                     Width="280"/>
                     <GridViewColumn Header="Typ"

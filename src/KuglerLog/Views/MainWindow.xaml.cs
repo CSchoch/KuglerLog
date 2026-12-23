@@ -23,6 +23,13 @@ public partial class MainWindow : Window
 
         vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
 
+        // Also when the user drags another column
+        foreach (var column in ((GridView)lvLog.View).Columns.Where(c => c != colText))
+            ((System.ComponentModel.INotifyPropertyChanged)column).PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(GridViewColumn.ActualWidth)) FitTextColumn();
+            };
+
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
@@ -82,6 +89,19 @@ public partial class MainWindow : Window
             _scrollPending = false;
             if (_followNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
         });
+    }
+
+    // ── Column width ──────────────────────────────────────────────────────────
+
+    private void LvLog_SizeChanged(object sender, SizeChangedEventArgs e) => FitTextColumn();
+
+    /// <summary>Gives the "Text" column the width that the other columns leave.</summary>
+    private void FitTextColumn()
+    {
+        const double border = 10, minimum = 100;
+        double others = ((GridView)lvLog.View).Columns.Where(c => c != colText).Sum(c => c.ActualWidth);
+        double free = lvLog.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - border;
+        colText.Width = Math.Max(minimum, free);
     }
 
     // ── Double-click → Data Display ───────────────────────────────────────────
