@@ -41,9 +41,10 @@ public sealed class TcpDebugConnection : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _connectionTask;
 
-    // Last telegram handled. The PLC resends it unchanged when an ACK got lost, possibly after
+    // Last telegrams handled. The PLC resends them unchanged when an ACK got lost, possibly after
     // a reconnect, so this is kept across connections.
-    private byte[]? _lastTelegram;
+    private const int RecentTelegramCount = 32; // twice the largest send window
+    private readonly Queue<byte[]> _recentTelegrams = new();
 
     private bool _showDate;
     // Prevents raising ConnectionStatusChanged(false) more than once when already disconnected
@@ -242,18 +243,19 @@ public sealed class TcpDebugConnection : IDisposable
             }
 
             // ── Step 4: parse, raise, ACK ──────────────────────────────
-            // A resent telegram is only ACKed again. The whole telegram is compared, not just
-            // the sequence number, because the PLC restarts its numbering on every connection.
+            // A resent telegram is only ACKed again. The S7 blocks send up to 15 telegrams before
+            // the first answer, so it need not be the last one. The whole telegram is compared, not
+            // just the sequence number, because the PLC restarts its numbering on every connection.
             // Sequence number 0 means the sender does not number its telegrams.
             byte[] telegram = [.. headerBuf, .. payload];
-            bool isResend = seq != 0 && _lastTelegram is not null
-                            && telegram.AsSpan().SequenceEqual(_lastTelegram);
+            bool isResend = seq != 0 && _recentTelegrams.Any(t => telegram.AsSpan().SequenceEqual(t));
             if (!isResend)
             {
                 var entry = await ParseTelegramAsync(telegramType, payload);
                 EntryReceived?.Invoke(this, entry);
                 EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
-                _lastTelegram = telegram;
+                _recentTelegrams.Enqueue(telegram);
+                if (_recentTelegrams.Count > RecentTelegramCount) _recentTelegrams.Dequeue();
             }
 
             await SendAckAsync(seq, telegramType, token);
