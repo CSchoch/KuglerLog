@@ -294,13 +294,19 @@ public sealed class TcpDebugConnection : IDisposable
         }
     }
 
+    // A PLC that sends zero has no time; the entry then shows none, as in Delphi
+    private static DateTime TimeOfDay(int ms) =>
+        ms == 0 ? DateTime.MinValue : DateTime.Today.AddMilliseconds(ms);
+
+    private static DateTime DateAndTime(int days, int ms) =>
+        days == 0 && ms == 0 ? DateTime.MinValue : Epoch.AddDays(days).AddMilliseconds(ms);
+
     /// <summary>Type 01: 4-byte time (big-endian, unlike types 02/03) + sep + 80-byte text</summary>
     private LogEntry ParseType01(byte[] p)
     {
         int timeMs  = ByteHelper.ReadInt32BE(p, 0);
         string text = ByteHelper.ReadString(p, 5, 80);
-        var devTime = DateTime.Today.AddMilliseconds(timeMs);
-        return LogEntry.Create(DateTime.Now, devTime, text, "", 1, EntryType.Controller, _showDate);
+        return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 1, EntryType.Controller, _showDate);
     }
 
     /// <summary>Type 02: 4-byte time + sep + 4-byte date + sep + 80-byte text</summary>
@@ -309,7 +315,7 @@ public sealed class TcpDebugConnection : IDisposable
         int timeMs  = ByteHelper.ReadInt32LE(p, 0);
         int dateVal = ByteHelper.ReadInt32LE(p, 5);
         string text = ByteHelper.ReadString(p, 10, 80);
-        var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
+        var devTime = DateAndTime(dateVal, timeMs);
         return LogEntry.Create(DateTime.Now, devTime, text, "", 2, EntryType.Controller, _showDate);
     }
 
@@ -326,7 +332,7 @@ public sealed class TcpDebugConnection : IDisposable
         short dtype    = ByteHelper.ReadInt16LE(p, 91);
         byte[] binData = p.AsSpan(94, 1355).ToArray();
 
-        var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
+        var devTime = DateAndTime(dateVal, timeMs);
 
         string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
 
@@ -338,8 +344,7 @@ public sealed class TcpDebugConnection : IDisposable
     {
         int timeMs  = ByteHelper.ReadInt32BE(p, 0);
         string text = ByteHelper.ReadString(p, 5, 80);
-        var devTime = DateTime.Today.AddMilliseconds(timeMs);
-        return LogEntry.Create(DateTime.Now, devTime, text, "", 4, EntryType.Controller, _showDate);
+        return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 4, EntryType.Controller, _showDate);
     }
 
     // ── ACK sender ───────────────────────────────────────────────────────────
