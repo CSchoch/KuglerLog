@@ -31,6 +31,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
     private readonly List<LogEntry> _allEntries     = new();
     private readonly object         _allEntriesLock = new();
+    private const int MaxEntries = 500_000;
+
+    // Entries not yet in the log file. Normally empty, because every entry is written as it
+    // arrives; fills up only while the file cannot be written. UI thread only.
+    private readonly Queue<LogEntry> _unsaved = new();
 
     // ── Bound collections ─────────────────────────────────────────────────────
 
@@ -55,8 +60,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private string _statusText = "Nicht verbunden";
 
+    /// <summary>
+    /// True from "Verbinden" until "Trennen", also while a lost connection is being retried.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectLabel))]
+    private bool _isConnectionRequested;
+
     /// <summary>Computed label for the connect/disconnect toggle button.</summary>
-    public string ConnectLabel => IsConnected ? "Trennen" : "Verbinden";
+    public string ConnectLabel => IsConnectionRequested ? "Trennen" : "Verbinden";
 
     // ── UI options ────────────────────────────────────────────────────────────
 
@@ -87,7 +99,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _tcp.EntryReceived           += OnEntryReceived;
         _tcp.ConnectionStatusChanged += OnConnectionStatusChanged;
         _tcp.StatusMessage           += OnStatusMessage;
-        _tcp.BinaryDataReceived      += OnBinaryDataReceived;
+        _tcp.DataDecoder              = _decoder.ExecuteAsync;
+
+        // The initial value does not go through OnLogFilePathChanged
+        _csv.LogFilePath = LogFilePath;
 
         // Memory monitor every 5 minutes
         _memoryCheckTimer = new System.Timers.Timer(TimeSpan.FromMinutes(5));
@@ -102,11 +117,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     // ── Property change hooks ─────────────────────────────────────────────────
-
-    partial void OnIsConnectedChanged(bool value)
-    {
-        OnPropertyChanged(nameof(ConnectLabel));
-    }
 
     partial void OnSearchTextChanged(string value)
     {
@@ -140,22 +150,44 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ToggleConnectAsync()
     {
-        if (IsConnected)
+        if (IsConnectionRequested)
+        {
+            IsConnectionRequested = false;
             await _tcp.DisconnectAsync();
+            StatusText = "Nicht verbunden";
+        }
         else
+        {
+            IsConnectionRequested = true;
+            StatusText = $"Verbinde mit {IpAddress}:{Port}…";
             await _tcp.ConnectAsync(IpAddress, Port);
+        }
     }
 
     [RelayCommand]
     private void ExportAndClear()
     {
-        lock (_allEntriesLock)
+        // Entries are already in the file; only those that failed earlier are written here
+        if (!SaveUnsaved())
         {
-            _csv.LogFilePath = LogFilePath;
-            _csv.WriteAll(_allEntries);
-            _allEntries.Clear();
+            StatusText = "Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert";
+            return;
         }
+
+        lock (_allEntriesLock)
+            _allEntries.Clear();
         FilteredEntries.Clear();
+    }
+
+    /// <summary>Writes pending entries in order. Returns false if some are still pending.</summary>
+    private bool SaveUnsaved()
+    {
+        while (_unsaved.TryPeek(out var entry))
+        {
+            if (!_csv.Write(entry)) return false;
+            _unsaved.Dequeue();
+        }
+        return true;
     }
 
     [RelayCommand]
@@ -169,53 +201,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnEntryReceived(object? sender, LogEntry entry)
     {
-        // May be called from a background task — marshal to UI thread
-        Application.Current?.Dispatcher.InvokeAsync(() =>
-        {
-            // Single lock covers both Add and the memory guard to avoid TOCTOU
-            lock (_allEntriesLock)
-            {
-                _allEntries.Add(entry);
-                if (_allEntries.Count > 500_000)
-                    _allEntries.RemoveRange(0, 50_000);
-            }
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
 
-            _csv.Write(entry);
-
-            if (IsEntryVisible(entry))
-                FilteredEntries.Add(entry);
-        });
+        // Handle directly when already on the UI thread, so the entry is saved before it is ACKed
+        if (dispatcher.CheckAccess()) AddEntry(entry);
+        else dispatcher.InvokeAsync(() => AddEntry(entry));
     }
 
-    private void OnBinaryDataReceived(object? sender, BinaryDataEventArgs e)
+    private void AddEntry(LogEntry entry)
     {
-        _ = ProcessBinaryEntryAsync(e);
-    }
-
-    private async Task ProcessBinaryEntryAsync(BinaryDataEventArgs e)
-    {
-        if (!_decoder.IsCompiled) return;
-        string decoded = await _decoder.ExecuteAsync(e.DataType, e.Data);
-        if (string.IsNullOrEmpty(decoded)) return;
-
-        await Application.Current.Dispatcher.InvokeAsync(() =>
+        // Single lock covers both Add and the memory guard to avoid TOCTOU
+        lock (_allEntriesLock)
         {
-            lock (_allEntriesLock)
-            {
-                int idx = _allEntries.IndexOf(e.Entry);
-                if (idx >= 0)
-                {
-                    _allEntries[idx] = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
-                        e.Entry.Text, decoded, e.Entry.TelegramType, e.Entry.EntryType, ShowDate);
-                }
-            }
-            int visIdx = FilteredEntries.IndexOf(e.Entry);
-            if (visIdx >= 0)
-            {
-                FilteredEntries[visIdx] = LogEntry.Create(e.Entry.Added, e.Entry.DeviceTime,
-                    e.Entry.Text, decoded, e.Entry.TelegramType, e.Entry.EntryType, ShowDate);
-            }
-        });
+            _allEntries.Add(entry);
+            if (_allEntries.Count > MaxEntries)
+                _allEntries.RemoveRange(0, 50_000);
+        }
+
+        _unsaved.Enqueue(entry);
+        SaveUnsaved();
+        if (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
+
+        if (IsEntryVisible(entry))
+            FilteredEntries.Add(entry);
     }
 
     // ── Filtering ─────────────────────────────────────────────────────────────
@@ -283,6 +292,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var entries = await Task.Run(() => XmlImportService.Import(filePath, ShowDate));
         lock (_allEntriesLock)
             _allEntries.AddRange(entries);
+        foreach (var entry in entries) _unsaved.Enqueue(entry);
+        SaveUnsaved();
         await ApplyFilterAsync();
     }
 
@@ -371,6 +382,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _searchDebounceTimer.Stop();
         _autoSaveTimer.Stop();
         _tcp.Dispose();
+        SaveUnsaved();
         _csv.Dispose();
         _memoryCheckTimer.Dispose();
         _filterCts?.Dispose();

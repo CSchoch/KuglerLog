@@ -26,7 +26,8 @@ public sealed class CsvExportService : IDisposable
             {
                 if (_logFilePath == value) return;
                 _logFilePath = value;
-                ReopenWriter();
+                // Opened by the next Write, so setting a path never creates a file or throws
+                CloseWriter();
             }
         }
     }
@@ -39,9 +40,10 @@ public sealed class CsvExportService : IDisposable
 
     // ── Write ─────────────────────────────────────────────────────────────────
 
-    public void Write(LogEntry entry)
+    /// <summary>Appends one entry. Returns false if it could not be written.</summary>
+    public bool Write(LogEntry entry)
     {
-        if (string.IsNullOrEmpty(_logFilePath)) return;
+        if (string.IsNullOrEmpty(_logFilePath)) return false;
 
         lock (_lock)
         {
@@ -59,20 +61,16 @@ public sealed class CsvExportService : IDisposable
                 _writer.Write(EscapeCsvField(entry.Data));
                 _writer.WriteLine();
                 _writer.Flush();
+                return true;
             }
             catch (Exception ex)
             {
                 // Reset writer on failure so next call retries
-                _writer?.Dispose(); _writer = null;
+                CloseWriter();
                 System.Diagnostics.Debug.WriteLine($"CSV write error: {ex.Message}");
+                return false;
             }
         }
-    }
-
-    /// <summary>Writes all entries in bulk (used during import / clear-and-save).</summary>
-    public void WriteAll(IEnumerable<LogEntry> entries)
-    {
-        foreach (var e in entries) Write(e);
     }
 
     // ── Rotation ──────────────────────────────────────────────────────────────
@@ -114,6 +112,14 @@ public sealed class CsvExportService : IDisposable
     {
         if (_writer is not null) return;
         ReopenWriter();
+    }
+
+    private void CloseWriter()
+    {
+        // Dispose flushes again, which throws if the disk is full or the drive is gone
+        try { _writer?.Dispose(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"CSV close error: {ex.Message}"); }
+        _writer = null;
     }
 
     private void ReopenWriter()
@@ -170,7 +176,7 @@ public sealed class CsvExportService : IDisposable
 
     public void Dispose()
     {
-        lock (_lock) { _writer?.Dispose(); _writer = null; }
+        lock (_lock) CloseWriter();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

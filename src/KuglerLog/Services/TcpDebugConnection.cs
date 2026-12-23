@@ -33,10 +33,13 @@ public sealed class TcpDebugConnection : IDisposable
     // Shared epoch for Type02/03 date decoding — avoids per-telegram allocation
     private static readonly DateTime Epoch = new(1991, 12, 31);
 
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(2);
+
     private TcpClient? _client;
     private NetworkStream? _stream;
     private CancellationTokenSource? _cts;
-    private Task? _receiveTask;
+    private Task? _connectionTask;
 
     private bool _showDate;
     // Prevents raising ConnectionStatusChanged(false) more than once when already disconnected
@@ -45,7 +48,12 @@ public sealed class TcpDebugConnection : IDisposable
     public event EventHandler<LogEntry>? EntryReceived;
     public event EventHandler<bool>? ConnectionStatusChanged;
     public event EventHandler<string>? StatusMessage;
-    public event EventHandler<BinaryDataEventArgs>? BinaryDataReceived;
+
+    /// <summary>
+    /// Turns the payload of a type 03 telegram into display text. Awaited before the entry is
+    /// raised, so the entry already carries the decoded text. Empty result = show raw hex.
+    /// </summary>
+    public Func<int, byte[], Task<string>>? DataDecoder { get; set; }
 
     public bool IsConnected => _client?.Connected == true;
 
@@ -53,52 +61,83 @@ public sealed class TcpDebugConnection : IDisposable
 
     // ── Connect / Disconnect ────────────────────────────────────────────────
 
-    public async Task ConnectAsync(string ip, int port, CancellationToken externalToken = default)
+    /// <summary>
+    /// Starts connecting and keeps the connection alive: a failed attempt or a dropped
+    /// connection is retried until <see cref="DisconnectAsync"/> is called.
+    /// </summary>
+    public async Task ConnectAsync(string ip, int port)
     {
         await DisconnectAsync();
 
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(externalToken);
-        var token = _cts.Token;
-
-        _client = new TcpClient();
-        // No ReceiveTimeout: a timeout fires IOException that is indistinguishable from
-        // a real disconnect. Cancellation via token handles shutdown instead.
-        _client.SendTimeout = 2000;
-
-        try
-        {
-            await _client.ConnectAsync(ip, port, token);
-            _stream = _client.GetStream();
-            RaiseConnectionStatus(true);
-            StatusMessage?.Invoke(this, $"Verbunden mit {ip}:{port}");
-
-            _receiveTask = ReceiveLoopAsync(token);
-        }
-        catch (Exception ex)
-        {
-            StatusMessage?.Invoke(this, $"Verbindungsfehler: {ex.Message}");
-            RaiseConnectionStatus(false);
-            Cleanup();
-        }
+        _cts = new CancellationTokenSource();
+        _connectionTask = RunConnectionAsync(ip, port, _cts.Token);
     }
 
     public async Task DisconnectAsync()
     {
         _cts?.Cancel();
-        if (_receiveTask is not null)
+        if (_connectionTask is not null)
         {
-            try { await _receiveTask.ConfigureAwait(false); } catch { /* ignored */ }
-            _receiveTask = null;
+            await _connectionTask;
+            _connectionTask = null;
         }
-        Cleanup();
+        _cts?.Dispose();
+        _cts = null;
         RaiseConnectionStatus(false);
     }
 
-    private void Cleanup()
+    private async Task RunConnectionAsync(string ip, int port, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await OpenAsync(ip, port, token);
+                RaiseConnectionStatus(true);
+                StatusMessage?.Invoke(this, $"Verbunden mit {ip}:{port}");
+
+                await ReceiveLoopAsync(token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                string prefix = _reportedConnected ? "Verbindung getrennt" : "Verbindungsfehler";
+                RaiseConnectionStatus(false);
+                StatusMessage?.Invoke(this, $"{prefix}: {ex.Message} – neuer Versuch…");
+            }
+            catch (Exception) { /* shutdown requested via token */ }
+            finally
+            {
+                CloseSocket();
+            }
+
+            try { await Task.Delay(ReconnectDelay, token); }
+            catch (OperationCanceledException) { /* shutdown requested via token */ }
+        }
+    }
+
+    private async Task OpenAsync(string ip, int port, CancellationToken token)
+    {
+        // No ReceiveTimeout: a timeout fires IOException that is indistinguishable from
+        // a real disconnect. Cancellation via token handles shutdown instead.
+        _client = new TcpClient { SendTimeout = 2000 };
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(ConnectTimeout);
+        try
+        {
+            await _client.ConnectAsync(ip, port, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Keine Antwort von {ip}:{port}");
+        }
+        _stream = _client.GetStream();
+    }
+
+    private void CloseSocket()
     {
         _stream?.Dispose(); _stream = null;
         _client?.Dispose(); _client = null;
-        _cts?.Dispose();    _cts    = null;
     }
 
     // Only raises the event when the reported state actually changes — prevents double-fire.
@@ -115,65 +154,50 @@ public sealed class TcpDebugConnection : IDisposable
     {
         var headerBuf = new byte[HEADER_SIZE];
         var singleByte = new byte[1];
-        try
+        while (!token.IsCancellationRequested)
         {
-            while (!token.IsCancellationRequested)
+            // ── Step 1: sync to next STX byte ──────────────────────────
+            // Read one byte at a time until 0x02 is found. This recovers
+            // from framing errors without assuming a specific resync window.
+            singleByte[0] = 0;
+            while (singleByte[0] != STX)
             {
-                // ── Step 1: sync to next STX byte ──────────────────────────
-                // Read one byte at a time until 0x02 is found. This recovers
-                // from framing errors without assuming a specific resync window.
-                singleByte[0] = 0;
-                while (singleByte[0] != STX)
-                {
-                    int n = await _stream!.ReadAsync(singleByte, token);
-                    if (n == 0) throw new IOException("Verbindung vom Server getrennt");
-                }
-                headerBuf[0] = STX;
-
-                // ── Step 2: read remaining 5 header bytes ──────────────────
-                await ReadExactAsync(headerBuf, 1, HEADER_SIZE - 1, token);
-
-                byte seq = headerBuf[1];
-                string typeStr = Encoding.ASCII.GetString(headerBuf, 3, 2);
-
-                if (!int.TryParse(typeStr, out int telegramType) || telegramType < 1 || telegramType > 4)
-                {
-                    StatusMessage?.Invoke(this, $"Unbekannter Telegrammtyp: {typeStr}");
-                    // Remaining header bytes [1..5] may contain another STX — loop re-scans them
-                    // implicitly by reading byte-by-byte again from the stream position.
-                    continue;
-                }
-
-                // ── Step 3: read payload + ETX ─────────────────────────────
-                int payloadSize = PayloadSizes[telegramType];
-                var payload = new byte[payloadSize + 1]; // +1 for ETX
-                await ReadExactAsync(payload, 0, payload.Length, token);
-
-                if (payload[payloadSize] != ETX)
-                {
-                    // Frame boundary is lost — do not process or ACK, re-sync on next STX
-                    StatusMessage?.Invoke(this, "Protokollfehler: ETX erwartet — Synchronisierung");
-                    continue;
-                }
-
-                // ── Step 4: parse, raise, ACK ──────────────────────────────
-                var entry = ParseTelegram(telegramType, payload, seq);
-                if (entry is not null)
-                    EntryReceived?.Invoke(this, entry);
-
-                await SendAckAsync(seq, telegramType, token);
+                int n = await _stream!.ReadAsync(singleByte, token);
+                if (n == 0) throw new IOException("Verbindung vom Server getrennt");
             }
-        }
-        catch (OperationCanceledException) { /* normal shutdown via token — no status change */ }
-        catch (IOException ex) when (!token.IsCancellationRequested)
-        {
-            RaiseConnectionStatus(false);
-            StatusMessage?.Invoke(this, $"Verbindung getrennt: {ex.Message}");
-        }
-        catch (Exception ex) when (!token.IsCancellationRequested)
-        {
-            RaiseConnectionStatus(false);
-            StatusMessage?.Invoke(this, $"Empfangsfehler: {ex.Message}");
+            headerBuf[0] = STX;
+
+            // ── Step 2: read remaining 5 header bytes ──────────────────
+            await ReadExactAsync(headerBuf, 1, HEADER_SIZE - 1, token);
+
+            byte seq = headerBuf[1];
+            string typeStr = Encoding.ASCII.GetString(headerBuf, 3, 2);
+
+            if (!int.TryParse(typeStr, out int telegramType) || telegramType < 1 || telegramType > 4)
+            {
+                StatusMessage?.Invoke(this, $"Unbekannter Telegrammtyp: {typeStr}");
+                // Remaining header bytes [1..5] may contain another STX — loop re-scans them
+                // implicitly by reading byte-by-byte again from the stream position.
+                continue;
+            }
+
+            // ── Step 3: read payload + ETX ─────────────────────────────
+            int payloadSize = PayloadSizes[telegramType];
+            var payload = new byte[payloadSize + 1]; // +1 for ETX
+            await ReadExactAsync(payload, 0, payload.Length, token);
+
+            if (payload[payloadSize] != ETX)
+            {
+                // Frame boundary is lost — do not process or ACK, re-sync on next STX
+                StatusMessage?.Invoke(this, "Protokollfehler: ETX erwartet — Synchronisierung");
+                continue;
+            }
+
+            // ── Step 4: parse, raise, ACK ──────────────────────────────
+            var entry = await ParseTelegramAsync(telegramType, payload);
+            EntryReceived?.Invoke(this, entry);
+
+            await SendAckAsync(seq, telegramType, token);
         }
     }
 
@@ -190,7 +214,7 @@ public sealed class TcpDebugConnection : IDisposable
 
     // ── Telegram parsers ──────────────────────────────────────────────────────
 
-    private LogEntry? ParseTelegram(int type, byte[] payload, byte seq)
+    private async Task<LogEntry> ParseTelegramAsync(int type, byte[] payload)
     {
         try
         {
@@ -198,15 +222,18 @@ public sealed class TcpDebugConnection : IDisposable
             {
                 1 => ParseType01(payload),
                 2 => ParseType02(payload),
-                3 => ParseType03(payload),
+                3 => await ParseType03Async(payload),
                 4 => ParseType04(payload),
-                _ => null
+                _ => throw new InvalidDataException($"Unbekannter Telegrammtyp {type}")
             };
         }
         catch (Exception ex)
         {
-            StatusMessage?.Invoke(this, $"Parse-Fehler Typ {type}: {ex.Message}");
-            return null;
+            // The telegram is ACKed either way (the PLC gives up after a few unanswered
+            // resends), so keep its raw bytes in the log instead of losing the message.
+            return LogEntry.Create(DateTime.Now, DateTime.MinValue,
+                                   $"Parse-Fehler Typ {type}: {ex.Message}", ToHex(payload), 0,
+                                   EntryType.App | EntryType.Error, _showDate);
         }
     }
 
@@ -231,9 +258,9 @@ public sealed class TcpDebugConnection : IDisposable
 
     /// <summary>
     /// Type 03: like Type02 + 2-byte dataType + 1355-byte binary data.
-    /// The binary data is formatted using the decoder script (handled by MainViewModel).
+    /// The binary data is formatted by <see cref="DataDecoder"/>, with raw hex as fallback.
     /// </summary>
-    private LogEntry ParseType03(byte[] p)
+    private async Task<LogEntry> ParseType03Async(byte[] p)
     {
         int timeMs     = ByteHelper.ReadInt32LE(p, 0);
         int dateVal    = ByteHelper.ReadInt32LE(p, 5);
@@ -243,15 +270,17 @@ public sealed class TcpDebugConnection : IDisposable
 
         var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
 
-        // Build hex representation as fallback data string
-        var hexSb = new System.Text.StringBuilder(binData.Length * 4);
-        foreach (var b in binData) hexSb.Append($"[{b:X2}]");
+        string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
+        if (string.IsNullOrEmpty(data)) data = ToHex(binData);
 
-        var entry = LogEntry.Create(DateTime.Now, devTime, text, hexSb.ToString(), 3, EntryType.Binary, _showDate);
+        return LogEntry.Create(DateTime.Now, devTime, text, data, 3, EntryType.Binary, _showDate);
+    }
 
-        // Raise for decoder processing in the ViewModel
-        BinaryDataReceived?.Invoke(this, new BinaryDataEventArgs(entry, dtype, binData));
-        return entry;
+    private static string ToHex(byte[] bytes)
+    {
+        var sb = new StringBuilder(bytes.Length * 4);
+        foreach (var b in bytes) sb.Append($"[{b:X2}]");
+        return sb.ToString();
     }
 
     /// <summary>Type 04: same as Type01 + 2 spare bytes (Adept format)</summary>
@@ -293,16 +322,8 @@ public sealed class TcpDebugConnection : IDisposable
 
     public void Dispose()
     {
+        // RunConnectionAsync closes the socket itself; closing it here as well unblocks it at once
         _cts?.Cancel();
-        _stream?.Dispose();
-        _client?.Dispose();
-        _cts?.Dispose();
+        CloseSocket();
     }
-}
-
-public sealed class BinaryDataEventArgs(LogEntry entry, short dataType, byte[] data) : EventArgs
-{
-    public LogEntry Entry  { get; } = entry;
-    public short DataType  { get; } = dataType;
-    public byte[] Data     { get; } = data;
 }

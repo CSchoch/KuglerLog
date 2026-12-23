@@ -31,17 +31,17 @@
                 <TextBox x:Name="tbIp"
                          Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
                          Width="130" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnected, Converter={StaticResource InvertBoolConverter}}"/>
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
 
                 <Label Content="Port:" VerticalAlignment="Center"/>
                 <TextBox x:Name="tbPort"
                          Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
                          Width="55" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnected, Converter={StaticResource InvertBoolConverter}}"/>
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
 
                 <!-- Connect toggle: IsChecked is OneWay — only the Command changes state -->
                 <ToggleButton Content="{Binding ConnectLabel}"
-                              IsChecked="{Binding IsConnected, Mode=OneWay}"
+                              IsChecked="{Binding IsConnectionRequested, Mode=OneWay}"
                               Command="{Binding ToggleConnectCommand}"
                               Width="90" VerticalAlignment="Center" Margin="4,0"/>
 

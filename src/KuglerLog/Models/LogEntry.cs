@@ -45,7 +45,9 @@ public sealed class LogEntry
     public static string FormatAdded(DateTime dt, bool showDate) =>
         showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss") : dt.ToString("HH:mm:ss");
 
+    // DateTime.MinValue = no device time (entry was not created from a parsed telegram)
     public static string FormatDeviceTime(DateTime dt, bool showDate) =>
+        dt == DateTime.MinValue ? "" :
         showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss.fff") : dt.ToString("HH:mm:ss.fff");
 
     private static string BuildTypeLabel(EntryType type)

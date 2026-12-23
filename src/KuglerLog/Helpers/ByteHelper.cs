@@ -48,6 +48,11 @@ public static class ByteHelper
 
     // ── String decoder ───────────────────────────────────────────────────────
 
+    // .NET only ships code page 1252 through this provider; Encoding.GetEncoding(1252)
+    // throws unless the provider has been registered.
+    private static readonly Encoding Windows1252 =
+        CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
     /// <summary>
     /// Reads a null-terminated or fixed-length string from the buffer.
     /// The PLC sends strings in Windows-1252 (codepage 1252) encoding.
@@ -59,7 +64,7 @@ public static class ByteHelper
         int limit = offset + length;
         while (end < limit && buf[end] != 0) end++;
 
-        return Encoding.GetEncoding(1252).GetString(buf, offset, end - offset);
+        return Windows1252.GetString(buf, offset, end - offset);
     }
 
     // ── Script helper functions (exposed to Roslyn decoder scripts) ──────────
