@@ -6,14 +6,11 @@ VERSION : 0.1
       b_Sending : Bool;
    END_VAR
 
-   VAR_OUTPUT 
-      u16SendDataLength : UInt;
-   END_VAR
-
    VAR_IN_OUT 
       Window : S_DebugWindowType;
       b_Communicate : Bool;
       SendBuffer : Array[0.._.DebugMaxSendDataSize] of Byte;
+      u16SendDataLength : UInt;
       b_AbortCommunication : Bool;
    END_VAR
 
@@ -41,7 +38,8 @@ BEGIN
 	        // Check if packet has timed out
 	        #t_ElapsedTime := #t_CurrentTime - #Window.WindowSlots[#ui_SlotIndex].SendTime;
 	        
-	        IF #t_ElapsedTime > _.DebugRetryTimeout THEN
+	        // Negative elapsed time: TIME_TCK has restarted at zero since sending
+	        IF #Window.WindowSlots[#ui_SlotIndex].Resend OR #t_ElapsedTime > _.DebugRetryTimeout OR #t_ElapsedTime < T#0ms THEN
 	            // Check retry count
 	            IF #Window.WindowSlots[#ui_SlotIndex].RetryCount < _.DebugMaxRetries THEN
 	                // Resend the packet
@@ -51,12 +49,13 @@ BEGIN
 	                // Update retry count and timestamp
 	                #Window.WindowSlots[#ui_SlotIndex].RetryCount := #Window.WindowSlots[#ui_SlotIndex].RetryCount + 1;
 	                #Window.WindowSlots[#ui_SlotIndex].SendTime := #t_CurrentTime;
+	                #Window.WindowSlots[#ui_SlotIndex].Resend := FALSE;
 	                
 	                // Send the data
 	                #b_Communicate := TRUE;
 	                RETURN;
 	            ELSE
-	                // Max retries reached, abort communication
+	                // Max retries reached, restart the window
 	                #b_AbortCommunication := TRUE;
 	                RETURN;
 	            END_IF;

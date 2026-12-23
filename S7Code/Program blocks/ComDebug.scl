@@ -80,16 +80,14 @@ BEGIN
 	        
 	        #Acknowledge := FALSE;
 	        #Send := FALSE;
-	        #LfdNrSend := 0;
-	        
-	        #Window.WindowBase := 0;
-	        #Window.WindowUsed := 0;
-	        FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
-	            #Window.WindowSlots[#UintTemp].InUse := FALSE;
-	        END_FOR;
-	        
 	        
 	        IF #Enable AND DebuggingCom.Connected THEN
+	            // Offene Telegramme bleiben erhalten und werden zuerst erneut gesendet
+	            FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
+	                #Window.WindowSlots[#UintTemp].Resend := #Window.WindowSlots[#UintTemp].InUse;
+	                #Window.WindowSlots[#UintTemp].RetryCount := 0;
+	            END_FOR;
+	            
 	            #StepSend := E_DebugStepSend#SendData;
 	        END_IF;
 	        
@@ -118,7 +116,7 @@ BEGIN
 	            RetryTimedOutPackets(b_Sending := #Sending,
 	                                 Window := #Window,
 	                                 SendBuffer := #SendBuffer,
-	                                 u16SendDataLength => #SendDataLength,
+	                                 u16SendDataLength := #SendDataLength,
 	                                 b_Communicate := #Send,
 	                                 b_AbortCommunication := #AbortCommunication);
 	            
