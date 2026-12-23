@@ -1,0 +1,11 @@
+﻿NAMESPACE _GLIB
+    TYPE
+        { S7_UnitAccess := "Published" }
+        S_DebugDataBufferType : STRUCT
+        { S7_Setpoint := "False" }
+        Data : Array[0.._.DebugBufferSize] of S_DebugDataType;
+        Size : Int := 0;
+        Index : Int := 0;
+        END_STRUCT;
+    END_TYPE
+END_NAMESPACE

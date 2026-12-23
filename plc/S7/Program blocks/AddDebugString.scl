@@ -1,0 +1,79 @@
+﻿NAMESPACE _GLIB
+FUNCTION "AddDebugString" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'TRUE' }
+VERSION : 0.1
+//======= DebuggingCom =============================================================================
+// Funktion         : Diese Quelle realisiert das Loggen eines Textstrings incl. 
+//                    dem Senden der geloggten Texte �ber TCP/IP
+//                    
+//
+// Ben�tigte Units  :   
+// 
+// Version          : 1.1
+// Aenderungen      : Senden des Simotiondatums hinzugef�gt �ber neuen Telegrammtyp (02) um kompatibel zu bleiben
+//                    
+// Aenderungsdatum  : 12.11.2012 C.Schoch
+//
+// Version          : 1.2
+// Aenderungen      : Auf LCom Bibliotheksversion 1.2.0 angepasst
+//                    
+// Aenderungsdatum  : 06.03.2014 C.Schoch
+//
+// Version          : 1.3
+// Aenderungen      : Speichern der Daten auf die Speicherkarte der Steuerung hinzugef�gt
+//                    Typen und Konstantendeklaration in den Implementationsteil verschoben
+//                    �bergabe Telegrammtyp in MakeSendData verschoben damit Datenl�nge nicht mehr manipuliert werden muss
+//                    
+// Aenderungsdatum  : 29.05.2014 C.Schoch
+//
+// Version          : 1.4
+// Aenderungen      : Added posibility to send various data
+//                    
+// Aenderungsdatum  : 09.01.2017 C.Schoch
+//
+// Version          : 1.5
+// Aenderungen      : Added posibility to use LCOM V2 library
+//                    
+// Aenderungsdatum  : 25.06.2017 C.Schoch
+//----------------------------------------------------------------------------------------    
+//======= Add_Debug_String ===========================================================
+// Funktion         : Diese Funktion f�gt einen neuen Text und die aktuelle Zeit zum Puffer hinzu 
+//                    
+// Eingansparameter : 
+//               str_Text            : zu schreibender Text (STRING[80])
+//
+// R�ckgabewert : 
+// 
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :   
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//----------------------------------------------------------------------------------------       
+   VAR_INPUT 
+      i_Text : String;
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+      IntReturn : Int;
+      DateTime : Date_And_Time;
+   END_VAR
+
+
+BEGIN
+	#IntReturn := RD_LOC_T(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataType := E_DebugDataType#DebugString;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataSize := 0;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index]."Time" := DT_TO_TOD(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index]."Date" := DT_TO_DATE(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].Description := #i_Text;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataArrayType := -1;
+	DebuggingCom.Data.Index := (DebuggingCom.Data.Index + 1) MOD _.DebugBufferSize;
+	DebuggingCom.Data.Size := MIN(IN1 := DebuggingCom.Data.Size + 1, IN2 := (_.DebugBufferSize));
+END_FUNCTION
+END_NAMESPACE
+

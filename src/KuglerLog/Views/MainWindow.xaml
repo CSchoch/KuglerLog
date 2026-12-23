@@ -1,0 +1,179 @@
+<Window x:Class="KuglerLog.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:KuglerLog.ViewModels"
+        xmlns:local="clr-namespace:KuglerLog"
+        Title="Kugler Log"
+        Width="740" Height="380" MinWidth="560" MinHeight="280"
+        WindowStartupLocation="CenterScreen">
+
+    <Window.Resources>
+        <!-- BindingProxy: exposes DataContext to ContextMenu (which lives outside the visual tree) -->
+        <local:BindingProxy x:Key="Proxy" Data="{Binding}"/>
+
+        <Style x:Key="FilterMenuItem" TargetType="MenuItem">
+            <Setter Property="IsCheckable" Value="True"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>  <!-- toolbar -->
+            <RowDefinition Height="*"/>     <!-- log list -->
+            <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
+            <RowDefinition Height="Auto"/>  <!-- bottom bar -->
+        </Grid.RowDefinitions>
+
+        <!-- ── Top toolbar ─────────────────────────────────────────────── -->
+        <ToolBarTray Grid.Row="0">
+            <ToolBar>
+                <!-- IP address -->
+                <Label Content="IP:" VerticalAlignment="Center"/>
+                <TextBox x:Name="tbIp"
+                         Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
+                         Width="130" VerticalAlignment="Center"
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+
+                <Label Content="Port:" VerticalAlignment="Center"/>
+                <TextBox x:Name="tbPort"
+                         Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
+                         Width="55" VerticalAlignment="Center"
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+
+                <!-- Connect toggle: IsChecked is OneWay — only the Command changes state -->
+                <ToggleButton Content="{Binding ConnectLabel}"
+                              IsChecked="{Binding IsConnectionRequested, Mode=OneWay}"
+                              Command="{Binding ToggleConnectCommand}"
+                              Width="90" VerticalAlignment="Center" Margin="4,0"/>
+
+                <Separator/>
+
+                <!-- Explicit default style: otherwise the ToolBar draws the box as a flat button -->
+                <CheckBox Content="Datum"
+                          Style="{StaticResource {x:Type CheckBox}}"
+                          IsChecked="{Binding ShowDate}"
+                          VerticalAlignment="Center" Margin="4,0"/>
+
+                <Separator/>
+
+                <!-- Search -->
+                <Label Content="Suchen:" VerticalAlignment="Center"/>
+                <TextBox x:Name="tbSearch"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Width="180" VerticalAlignment="Center"
+                         ToolTip="Suchtext eingeben…"/>
+
+                <ComboBox x:Name="cbSearchScope"
+                          SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
+                          Width="80" VerticalAlignment="Center" Margin="4,0">
+                    <ComboBoxItem Content="Alle"/>
+                    <ComboBoxItem Content="Hinzugefügt"/>
+                    <ComboBoxItem Content="Zeit"/>
+                    <ComboBoxItem Content="Text"/>
+                    <ComboBoxItem Content="Typ"/>
+                </ComboBox>
+            </ToolBar>
+        </ToolBarTray>
+
+        <!-- ── Log list ─────────────────────────────────────────────────── -->
+        <ListView x:Name="lvLog"
+                  Grid.Row="1"
+                  ItemsSource="{Binding FilteredEntries}"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  VirtualizingPanel.CacheLength="10"
+                  VirtualizingPanel.CacheLengthUnit="Page"
+                  ScrollViewer.IsDeferredScrollingEnabled="True"
+                  SelectionMode="Extended"
+                  ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
+                  IsKeyboardFocusWithinChanged="LvLog_IsKeyboardFocusWithinChanged"
+                  IsTextSearchEnabled="False"
+                  PreviewTextInput="LvLog_PreviewTextInput"
+                  PreviewKeyDown="LvLog_PreviewKeyDown"
+                  PreviewMouseDown="LvLog_PreviewMouseDown"
+                  SelectionChanged="LvLog_SelectionChanged"
+                  SizeChanged="LvLog_SizeChanged"
+                  MouseDoubleClick="LvLog_MouseDoubleClick">
+
+            <ListView.View>
+                <GridView>
+                    <GridView.ColumnHeaderContextMenu>
+                        <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
+                    </GridView.ColumnHeaderContextMenu>
+                    <GridViewColumn Header="Hinzugefügt"
+                                    DisplayMemberBinding="{Binding AddedFormatted}"
+                                    Width="150"/>
+                    <GridViewColumn Header="Zeit"
+                                    DisplayMemberBinding="{Binding DeviceTimeFormatted}"
+                                    Width="150"/>
+                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <GridViewColumn x:Name="colText" Header="Text"
+                                    DisplayMemberBinding="{Binding Text}"
+                                    Width="280"/>
+                    <GridViewColumn Header="Typ"
+                                    DisplayMemberBinding="{Binding EntryTypeLabel}"
+                                    Width="110"/>
+                </GridView>
+            </ListView.View>
+
+            <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
+            <ListView.ContextMenu>
+                <ContextMenu Closed="ListMenu_Closed">
+                    <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
+                              IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
+                    <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
+                              IsChecked="{Binding Data.FilterApp, Source={StaticResource Proxy}}"/>
+                    <MenuItem Header="Binär"     Style="{StaticResource FilterMenuItem}"
+                              IsChecked="{Binding Data.FilterBinary, Source={StaticResource Proxy}}"/>
+                    <MenuItem Header="Fehler"    Style="{StaticResource FilterMenuItem}"
+                              IsChecked="{Binding Data.FilterError, Source={StaticResource Proxy}}"/>
+                    <Separator/>
+                    <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
+                    <MenuItem Header="Importieren…" Click="MiImport_Click"/>
+                </ContextMenu>
+            </ListView.ContextMenu>
+        </ListView>
+
+        <!-- Shows what was typed in the list to jump to an entry -->
+        <Border x:Name="jumpBar" Grid.Row="2" Visibility="Collapsed"
+                Background="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="1" Padding="6,3">
+            <TextBlock x:Name="tbJump"
+                       Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+        </Border>
+
+        <!-- ── Bottom bar ──────────────────────────────────────────────── -->
+        <Grid Grid.Row="3" Margin="4,2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Log file path -->
+            <DockPanel Grid.Column="0">
+                <Label Content="Protokolldatei:" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                <Button Content="…" DockPanel.Dock="Right" Width="24" Margin="2,2,0,2"
+                        ToolTip="Logdatei auswählen" Click="BtLogFile_Click"/>
+                <TextBox Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
+                         VerticalAlignment="Center"
+                         ToolTip="{Binding LogFilePath}"/>
+            </DockPanel>
+
+            <!-- Export/Clear button -->
+            <Button Grid.Column="1"
+                    Content="{Binding UsbDriveLabel}"
+                    Command="{Binding ExportAndClearCommand}"
+                    Width="100" Margin="4,2"
+                    ToolTip="Liste leeren und das Protokoll auf den angezeigten USB-Stick kopieren"/>
+
+            <!-- Status -->
+            <StatusBar Grid.Column="2" MinWidth="160">
+                <StatusBarItem>
+                    <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"/>
+                </StatusBarItem>
+            </StatusBar>
+        </Grid>
+    </Grid>
+</Window>

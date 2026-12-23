@@ -1,0 +1,90 @@
+﻿NAMESPACE _GLIB
+FUNCTION_BLOCK "ConvertHeader"
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+//======= ConvertHeader ===========================================================
+// Funktion         : Dieser Funktionsbaustein pr�ft die empfangenen Headerdaten
+//                 Gibt notwendige Headerdaten aus
+//                    
+// Eingansparameter :
+// 
+// Ein- Ausgansparameter :
+//                   aby_SourceData     : Datenarray (ARRAY[0..LCOM_RECEIVED_DATA_LENGTH] OF BYTE)              
+//                 
+// Ausgangsparameter: 
+//              by_lfd_Nr_Rec       : Telegrammlaufnummer (BYTE)
+//             i_Telegramm_Nr       : Nummer des empfangenen Telegramms (INT)
+//             ui_TotalDataLength   : erwartete Gesammtdatenmenge (UINT)
+//             b_Data_Ok            : Daten Ok (BOOL)
+//
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :  
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//----------------------------------------------------------------------------------------   
+   VAR_OUTPUT 
+      q_LfdNrRec : Byte;
+      q_TelegrammNr : Int;
+      q_TotalDataLength : UInt;
+      q_DataOk : Bool;
+   END_VAR
+
+   VAR_IN_OUT 
+      iq_SourceData : Array[0.._.DebugMaxReceiveDataSize] of Byte;
+   END_VAR
+
+   VAR_TEMP 
+      Pos : DInt;
+      IntTemp : Int;
+      IntReturn : Int;
+   END_VAR
+
+
+BEGIN
+	// Telegrammlaufnummer
+	#q_LfdNrRec := #iq_SourceData[1];
+	
+	// Telegrammnummer
+	#Pos := 3;
+	#IntReturn := Deserialize(SRC_ARRAY := #iq_SourceData, DEST_VARIABLE => #IntTemp, POS := #Pos);
+	#q_TelegrammNr := 0;
+	#q_TotalDataLength := 0;
+	
+	CASE #IntTemp OF
+	        
+	    16#3130:
+	        
+	        #q_TotalDataLength := _.DebugRecDataLengthQuit;
+	        #q_TelegrammNr := 10;
+	        #q_DataOk := TRUE;
+	        
+	    16#3131:
+	        
+	        #q_TotalDataLength := _.DebugRecDataLengthQuit;
+	        #q_TelegrammNr := 11;
+	        #q_DataOk := TRUE;
+	        
+	    16#3132:
+	        
+	        #q_TotalDataLength := _.DebugRecDataLengthQuit;
+	        #q_TelegrammNr := 12;
+	        #q_DataOk := TRUE;
+	        
+	    16#3133:
+	        
+	        #q_TotalDataLength := _.DebugRecDataLengthQuit;
+	        #q_TelegrammNr := 13;
+	        #q_DataOk := TRUE;
+	        
+	    ELSE
+	        
+	        #q_DataOk := FALSE;
+	        
+	END_CASE;
+END_FUNCTION_BLOCK
+END_NAMESPACE
+

@@ -1,0 +1,68 @@
+﻿NAMESPACE _GLIB
+FUNCTION_BLOCK "ConvertReceiveData"
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+//======= ConvertReceiveData ===========================================================
+// Funktion         : Dieser Funktionsbaustein pr�ft die empfangenen Daten
+//                 Entfernt Header und Footer
+//                 Gibt notwendige Daten aus
+//                    
+//                    
+// Eingansparameter :
+//               ui_DataLength      : �bergebene Nutzdatenl�nge (UINT)
+//               i_Telegramm_Nr       : Nummer des empfangenen Telegramms (INT)
+// 
+// Ein- Ausgansparameter :
+//               aby_SourceData     : Datenarray (ARRAY[0..LCOM_RECEIVED_DATA_LENGTH] OF BYTE) 
+//                 
+// Ausgangsparameter: 
+//               b_Data_Ok          : Daten sind ok (BOOL);
+//               
+//
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :  
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//----------------------------------------------------------------------------------------   
+   VAR_INPUT 
+      i_DataLength : UInt;
+      i_TelegrammNr : Int;   // VAR_IN_OUT            aby_SourceData : ARRAY[0..LCOM_RECEIVED_DATA_LENGTH-1] OF BYTE;         END_VAR
+   END_VAR
+
+   VAR_OUTPUT 
+      q_DataOk : Bool;
+   END_VAR
+
+
+BEGIN
+	#q_DataOk := TRUE;
+	CASE #i_TelegrammNr OF
+	        
+	    10:
+	        
+	        #q_DataOk := #q_DataOk AND (#i_DataLength = _.DebugRecDataLengthQuit);
+	        
+	    11:
+	        
+	        #q_DataOk := #q_DataOk AND (#i_DataLength = _.DebugRecDataLengthQuit);
+	        
+	    12:
+	        
+	        #q_DataOk := #q_DataOk AND (#i_DataLength = _.DebugRecDataLengthQuit);
+	        
+	    13:
+	        
+	        #q_DataOk := #q_DataOk AND (#i_DataLength = _.DebugRecDataLengthQuit);
+	        
+	    ELSE
+	        #q_DataOk := FALSE;
+	END_CASE;
+	
+	
+END_FUNCTION_BLOCK
+END_NAMESPACE
+

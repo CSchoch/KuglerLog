@@ -1,0 +1,16 @@
+﻿NAMESPACE _GLIB
+FUNCTION "GetNextTelegramNo" : USInt
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_IN_OUT 
+      iq_ActNo : USInt;
+   END_VAR
+
+
+BEGIN
+	#iq_ActNo := (#iq_ActNo MOD 255) + 1;
+	#GetNextTelegramNo := #iq_ActNo;
+	
+END_FUNCTION
+END_NAMESPACE
+

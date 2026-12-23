@@ -1,0 +1,252 @@
+﻿NAMESPACE _GLIB
+FUNCTION_BLOCK "ComDebug"
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+// Daten von / an PC senden
+   VAR 
+      ComParameter { S7_SetPoint := 'False'} : _.LCom_typeConfig;   // parameter for fb
+      DebugCom { S7_SetPoint := 'False'} : _.LCom_CommunicationFixed;   // instance of fb
+      Diagnostic { S7_SetPoint := 'False'} : _.LCom_typeDiagnostics;
+      Busy : Bool;
+      Status : Word;
+      ReceivedLength : UDInt;
+      "pointer" : DInt;
+      ConvertHeader : ConvertHeader;   // instance of fb
+      ConvertReceivedata : ConvertReceiveData;   // instance of fb
+      Enable : Bool;   // run direct
+      Send : Bool := FALSE;   // run direct
+      DataReceived : Bool;
+      AbortCommunication : Bool;
+      Acknowledge : Bool;
+      EnableTimeout : Bool;
+      Sending : Bool;
+      WaitAck : Bool;
+      PacketQuit : Bool;
+      DataFail : Bool;
+      SendDataLength : UInt;
+      PacketLength : UInt;   // Paketlnge des aktuellen Pakets
+      PointerDataIn : UInt;   // Zeiger Empfangdaten zusammenbauen
+      SendVersuche : Int;
+      RecVersuche : Int;
+      LfdNrSend : Byte;
+      LfdNrRec : Byte;
+      CountSend {InstructionName := 'R_TRIG'; LibVersion := '1.0'} : R_TRIG;
+      SendCycle {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      StepSend : E_DebugStepSend;   // Schrittvariable
+      SendBuffer : Array[0.._.DebugMaxSendDataSize] of Byte;
+      ReceiveBuffer : Array[0.._.DebugReceiveBufferSize] of Byte;
+      TempBuffer : Array[0.._.DebugMaxReceiveDataSize] of Byte;
+      TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
+      Init : Bool := TRUE;
+      Window { S7_SetPoint := 'False'} : S_DebugWindowType;
+   END_VAR
+
+   VAR_TEMP 
+      IntReturn : Int;
+      UintTemp : UInt;
+   END_VAR
+
+
+BEGIN
+	IF #Init THEN
+	    //connection parameter
+	    #ComParameter.connection.acceptUnknownPartner := TRUE;
+	    #ComParameter.connection.connectionID := W#16#0FFF;
+	    #ComParameter.connection.comService := _.LCOM_TCP_CONNECTION;
+	    #ComParameter.connection.interfaceID := _."Local~PROFINET-Schnittstelle_1";
+	    #ComParameter.connection.isClient := FALSE;
+	    #ComParameter.connection.localPort := 5000;
+	    #ComParameter.connection.connectType := _.LCOM_CON_TYPE_IPV4;
+	    #LfdNrSend := 0;
+	    
+	    // Initialize window variables
+	    #Window.WindowSize := 15; // Configurable window size
+	    #Window.WindowBase := 0;
+	    #Window.WindowUsed := 0;
+	    FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
+	        #Window.WindowSlots[#UintTemp].InUse := FALSE;
+	        #Window.WindowSlots[#UintTemp].SendTime := T#0s;
+	    END_FOR;
+	    #Init := FALSE;
+	END_IF;
+	
+	CASE #StepSend OF
+	        
+	    E_DebugStepSend#WaitForActivate:
+	        
+	        IF #AbortCommunication THEN
+	            #AbortCommunication := FALSE;
+	        END_IF;
+	        
+	        #Acknowledge := FALSE;
+	        #Send := FALSE;
+	        
+	        IF #Enable AND DebuggingCom.Connected THEN
+	            // Offene Telegramme bleiben erhalten und werden zuerst erneut gesendet
+	            FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
+	                #Window.WindowSlots[#UintTemp].Resend := #Window.WindowSlots[#UintTemp].InUse;
+	                #Window.WindowSlots[#UintTemp].RetryCount := 0;
+	            END_FOR;
+	            
+	            #StepSend := E_DebugStepSend#SendData;
+	        END_IF;
+	        
+	    E_DebugStepSend#SendData:
+	        
+	        // Flankenerzeugung
+	        IF #Sending THEN
+	            #Send := FALSE;
+	        END_IF;
+	        
+	        IF NOT #Enable THEN
+	            // Kommunikation deaktivieren
+	            
+	            #StepSend := E_DebugStepSend#WaitForActivate;
+	        ELSIF NOT DebuggingCom.Connected THEN
+	            // Verbindung wurde geschlossen
+	            
+	            #StepSend := E_DebugStepSend#WaitForActivate;
+	        ELSIF #AbortCommunication THEN
+	            #AbortCommunication := FALSE;
+	            
+	            
+	            #StepSend := E_DebugStepSend#WaitForActivate;
+	        ELSE
+	            // Retry sending existing data that hasn't been acknowledged within timeout
+	            RetryTimedOutPackets(b_Sending := #Sending,
+	                                 Window := #Window,
+	                                 SendBuffer := #SendBuffer,
+	                                 u16SendDataLength := #SendDataLength,
+	                                 b_Communicate := #Send,
+	                                 b_AbortCommunication := #AbortCommunication);
+	            
+	            // Send new data if window slots are available
+	            TrySendNewData(b_Sending := #Sending,
+	                           Window := #Window,
+	                           SendBuffer := #SendBuffer,
+	                           u16SendDataLength := #SendDataLength,
+	                           b_Communicate := #Send,
+	                           usi_Lfd_Nr_Send := #LfdNrSend);
+	            
+	            // Process acknowledgments
+	            UpdateWindowSate(#Window);
+	            
+	        END_IF;
+	        
+	    ELSE
+	        ;
+	END_CASE;
+	
+	
+	
+	// Zähler Empfangsversuche 
+	IF #DataFail THEN
+	    #RecVersuche := #RecVersuche + 1;
+	END_IF;
+	
+	// Zähler Rücksetzen     
+	IF NOT #Enable OR #Init THEN
+	    #RecVersuche := 0;
+	END_IF;
+	
+	
+	
+	IF DebuggingCom.EnableCom AND NOT #Init AND ((#Busy AND NOT DebuggingCom.Error) OR NOT #Enable) AND #SendVersuche <= 3 AND #RecVersuche <= 3 THEN
+	    
+	    #Enable := TRUE;
+	ELSE
+	    #Enable := FALSE;
+	    #PointerDataIn := 0;
+	END_IF;
+	
+	//call communication function block
+	#DebugCom(enable := #Enable,
+	          send := #Send,
+	          sendDataLength := #SendDataLength,
+	          configuration := #ComParameter,
+	          connected => DebuggingCom.Connected,
+	          sending => #Sending,
+	          dataReceived => #DataReceived,
+	          receivedDataLength => #ReceivedLength,
+	          busy => #Busy,
+	          error => DebuggingCom.Error,
+	          status => #Status,
+	          sendBuffer := #SendBuffer,
+	          receiveBuffer := #ReceiveBuffer,
+	          diagnostics := #Diagnostic);
+	
+	#DataFail := FALSE;
+	
+	IF DebuggingCom.Connected THEN
+	    // Wenn richtige Datenlänge empfangen und in Speicher eintragen  
+	    IF #DataReceived THEN
+	        FOR #pointer := 0 TO UDINT_TO_DINT(#ReceivedLength) - 1 DO
+	            
+	            
+	            #TempBuffer[#PointerDataIn] := #ReceiveBuffer[#pointer];
+	            #PointerDataIn := #PointerDataIn + 1;
+	            
+	            IF #PointerDataIn = _.DebugHeaderLength THEN
+	                #ConvertHeader(
+	                               iq_SourceData := #TempBuffer,
+	                               q_LfdNrRec => #LfdNrRec,
+	                               // i_Telegramm_Nr => 
+	                               q_TotalDataLength => #PacketLength
+	                               // ,b_Data_Ok 
+	                );
+	            END_IF;
+	            
+	            // Unbekannte Telegrammnummer
+	            IF #PointerDataIn = _.DebugHeaderLength AND NOT #ConvertHeader.q_DataOk THEN
+	                #DataFail := TRUE;
+	                #PointerDataIn := 0;
+	            END_IF;
+	            
+	            IF #PointerDataIn = #PacketLength AND #PointerDataIn > _.DebugHeaderLength THEN
+	                IF #TempBuffer[#PointerDataIn - 1] = 16#03 THEN
+	                    // Ende Datenstream
+	                    #ConvertReceivedata(
+	                                        i_DataLength := #PacketLength,
+	                                        i_TelegrammNr := #ConvertHeader.q_TelegrammNr
+	                                        // ,b_Data_Ok => 
+	                    );
+	                    CASE #ConvertReceivedata.i_TelegrammNr OF
+	                            
+	                        11:
+	                            #PacketQuit := #ConvertHeader.q_DataOk AND #ConvertReceivedata.q_DataOk;
+	                            IF #PacketQuit THEN
+	                                MarkPacketAcknowledged(i_SequenceNumber := #LfdNrRec,
+	                                                       iq_Window := #Window);
+	                            END_IF;
+	                        12:
+	                            #PacketQuit := #ConvertHeader.q_DataOk AND #ConvertReceivedata.q_DataOk;
+	                            IF #PacketQuit THEN
+	                                MarkPacketAcknowledged(i_SequenceNumber := #LfdNrRec,
+	                                                       iq_Window := #Window);
+	                            END_IF;
+	                            
+	                        13:
+	                            #PacketQuit := #ConvertHeader.q_DataOk AND #ConvertReceivedata.q_DataOk;
+	                            IF #PacketQuit THEN
+	                                MarkPacketAcknowledged(i_SequenceNumber := #LfdNrRec,
+	                                                       iq_Window := #Window);
+	                            END_IF;
+	                            
+	                    END_CASE;
+	                    #PointerDataIn := 0;
+	                    #RecVersuche := 0;
+	                ELSE
+	                    #PointerDataIn := 0;
+	                    #DataFail := TRUE;
+	                END_IF;
+	            END_IF;
+	        END_FOR;
+	    END_IF;
+	ELSE
+	    #PointerDataIn := 0;
+	END_IF;
+	
+	
+END_FUNCTION_BLOCK
+END_NAMESPACE
+

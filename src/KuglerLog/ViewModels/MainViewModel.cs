@@ -1,0 +1,537 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using KuglerLog.Helpers;
+using KuglerLog.Models;
+using KuglerLog.Services;
+
+namespace KuglerLog.ViewModels;
+
+public partial class MainViewModel : ObservableObject, IDisposable
+{
+    // ── Services ──────────────────────────────────────────────────────────────
+
+    private readonly TcpDebugConnection _tcp     = new();
+    private readonly CsvExportService   _csv     = new();
+    private readonly DecoderScriptService _decoder = new();
+
+    // ── Master data (all entries, never filtered) ─────────────────────────────
+
+    // Accessed only from the UI thread (all mutations go through Dispatcher.InvokeAsync),
+    // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
+    private readonly List<LogEntry> _allEntries     = new();
+    private readonly object         _allEntriesLock = new();
+    private const int MaxEntries = 500_000;
+
+    // Entries not yet in the log file. Normally empty, because every entry is written as it
+    // arrives; fills up only while the file cannot be written. UI thread only.
+    private readonly Queue<LogEntry> _unsaved = new();
+    private bool _saveFailed;
+
+    // ── Bound collections ─────────────────────────────────────────────────────
+
+    public BulkObservableCollection<LogEntry> FilteredEntries { get; } = new();
+
+    // ── Search / filter state ─────────────────────────────────────────────────
+
+    [ObservableProperty] private string _searchText = "";
+    [ObservableProperty] private SearchScope _searchScope = SearchScope.All;
+    [ObservableProperty] private bool _filterController = true;
+    [ObservableProperty] private bool _filterBinary; // raw telegram bytes, hidden as in Delphi
+    [ObservableProperty] private bool _filterApp = true;
+    [ObservableProperty] private bool _filterError = true;
+
+    private readonly DispatcherTimer _searchDebounceTimer;
+    private CancellationTokenSource? _filterCts;
+
+    // Entries that arrive while the filter runs in the background; null when it is not running.
+    // UI thread only.
+    private List<LogEntry>? _arrivedWhileFiltering;
+
+    // ── Connection state ──────────────────────────────────────────────────────
+
+    [ObservableProperty] private string _ipAddress = "192.168.0.1";
+    [ObservableProperty] private int _port = 5000;
+    [ObservableProperty] private bool _isConnected;
+    [ObservableProperty] private string _statusText = "Nicht verbunden";
+
+    /// <summary>
+    /// True from "Verbinden" until "Trennen", also while a lost connection is being retried.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectLabel))]
+    private bool _isConnectionRequested;
+
+    /// <summary>Computed label for the connect/disconnect toggle button.</summary>
+    public string ConnectLabel => IsConnectionRequested ? "Trennen" : "Verbinden";
+
+    // ── UI options ────────────────────────────────────────────────────────────
+
+    [ObservableProperty] private bool _showDate;
+    [ObservableProperty] private string _logFilePath = CsvExportService.DefaultLogFilePath();
+    [ObservableProperty] private string _usbDriveLabel = "Export";
+    [ObservableProperty] private char? _usbDrive;
+
+    // ── Decoder ───────────────────────────────────────────────────────────────
+
+    [ObservableProperty] private string _decoderPath = "";
+
+    /// <summary>Text of the decoder editor while it is closed; null until it was opened once.</summary>
+    public string? DecoderEditorText { get; set; }
+
+    // ── Scheduled operations ──────────────────────────────────────────────────
+
+    private readonly System.Timers.Timer _memoryCheckTimer;
+    private readonly DispatcherTimer _autoSaveTimer;
+    private Task _usbCopy = Task.CompletedTask;
+    private DateTime _nextAutoSave = NextAutoSave(DateTime.Now);
+
+    // ── Constructor ───────────────────────────────────────────────────────────
+
+    public MainViewModel()
+    {
+        // Search debounce (500ms)
+        _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _searchDebounceTimer.Tick += (_, _) => { _searchDebounceTimer.Stop(); _ = ApplyFilterAsync(); };
+
+        // TCP events
+        _tcp.EntryReceived           += OnEntryReceived;
+        _tcp.ConnectionStatusChanged += OnConnectionStatusChanged;
+        _tcp.StatusMessage           += OnStatusMessage;
+        _tcp.DataDecoder              = _decoder.ExecuteAsync;
+
+        // The initial value does not go through OnLogFilePathChanged
+        _csv.LogFilePath = LogFilePath;
+
+        // Memory monitor every 5 minutes
+        _memoryCheckTimer = new System.Timers.Timer(TimeSpan.FromMinutes(5));
+        _memoryCheckTimer.Elapsed += OnMemoryCheck;
+        _memoryCheckTimer.AutoReset = true;
+        _memoryCheckTimer.Start();
+
+        // Auto-save check every minute, triggers at 02:00
+        _autoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _autoSaveTimer.Tick += OnAutoSaveCheck;
+        _autoSaveTimer.Start();
+    }
+
+    // ── Property change hooks ─────────────────────────────────────────────────
+
+    partial void OnSearchTextChanged(string value)
+    {
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    partial void OnSearchScopeChanged(SearchScope value)   => _ = ApplyFilterAsync();
+    partial void OnFilterControllerChanged(bool value)     => _ = ApplyFilterAsync();
+    partial void OnFilterBinaryChanged(bool value)         => _ = ApplyFilterAsync();
+    partial void OnFilterAppChanged(bool value)            => _ = ApplyFilterAsync();
+    partial void OnFilterErrorChanged(bool value)          => _ = ApplyFilterAsync();
+
+    partial void OnLogFilePathChanged(string value)
+    {
+        _csv.LogFilePath = value;
+        RetrySave();
+    }
+
+    partial void OnShowDateChanged(bool value)
+    {
+        _tcp.SetShowDate(value);
+        // Rebuild pre-formatted strings for all existing entries
+        for (int i = 0; i < _allEntries.Count; i++)
+        {
+            _allEntries[i] = _allEntries[i].WithDate(value);
+        }
+        _ = ApplyFilterAsync();
+    }
+
+    // ── Commands ──────────────────────────────────────────────────────────────
+
+    [RelayCommand]
+    private async Task ToggleConnectAsync()
+    {
+        if (IsConnectionRequested)
+        {
+            IsConnectionRequested = false;
+            await _tcp.DisconnectAsync();
+            StatusText = "Nicht verbunden";
+            AddMessage("Verbindung beendet", isError: false);
+        }
+        else
+        {
+            IsConnectionRequested = true;
+            StatusText = $"Verbinde mit {IpAddress}:{Port}…";
+            await _tcp.ConnectAsync(IpAddress, Port);
+        }
+    }
+
+    [RelayCommand]
+    private void ExportAndClear()
+    {
+        // Entries are already in the file; only those that failed earlier are written here
+        if (RetrySave() > 0)
+        {
+            StatusText = "Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert";
+            return;
+        }
+
+        // A filter that is still running would bring the old entries back
+        _filterCts?.Cancel();
+        _arrivedWhileFiltering = null;
+
+        lock (_allEntriesLock)
+            _allEntries.Clear();
+        FilteredEntries.Clear();
+
+        if (UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
+    }
+
+    /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
+    private async Task CopyToUsbAsync(char drive)
+    {
+        if (!_usbCopy.IsCompleted) return; // still busy with the previous export
+        StatusText = $"Kopiere Protokoll nach {drive}:…";
+        var copy = Task.Run(() => _csv.CopyToUsb(drive));
+        _usbCopy = copy;
+        try
+        {
+            string target = await copy;
+            StatusText = $"Protokoll nach {target} kopiert";
+            AddMessage(StatusText, isError: false);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"USB-Export auf {drive}: fehlgeschlagen";
+            AddMessage($"{StatusText}: {FileErrorText.Describe(ex)}", isError: true);
+        }
+    }
+
+    /// <summary>Writes pending entries in order. Returns false if some are still pending.</summary>
+    private bool SaveUnsaved()
+    {
+        while (_unsaved.Count > 0)
+        {
+            var part = _unsaved.Take(1000).ToList(); // limits the memory for the text
+            if (!_csv.Write(part)) return false;
+            for (int i = 0; i < part.Count; i++) _unsaved.Dequeue();
+        }
+        return true;
+    }
+
+    // ── Entry received ────────────────────────────────────────────────────────
+
+    private void OnEntryReceived(object? sender, LogEntry entry)
+    {
+        // On the UI thread this runs at once, so the entry is saved before it is ACKed
+        RunOnUi(() => AddEntry(entry));
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+        if (dispatcher.CheckAccess()) action();
+        else dispatcher.InvokeAsync(action);
+    }
+
+    /// <summary>Adds an entry of the program itself, such as a connection message or an error.</summary>
+    public void AddMessage(string text, bool isError, string details = "") =>
+        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, text.ReplaceLineEndings(" "), details, 0,
+                                 isError ? EntryType.App | EntryType.Error : EntryType.App, ShowDate));
+
+    private void AddEntry(LogEntry entry) => AddEntries([entry]);
+
+    /// <summary>Adds entries and saves them together, which is much faster for an import.</summary>
+    private void AddEntries(IReadOnlyList<LogEntry> entries)
+    {
+        foreach (var entry in entries)
+            if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
+        bool saved = SaveUnsaved();
+        while (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
+
+        foreach (var entry in entries) ShowEntry(entry);
+        ReportSaveState(saved);
+    }
+
+    private void ShowEntry(LogEntry entry)
+    {
+        bool trimmed = false;
+        // Single lock covers both Add and the memory guard to avoid TOCTOU
+        lock (_allEntriesLock)
+        {
+            _allEntries.Add(entry);
+            if (_allEntries.Count > MaxEntries)
+            {
+                _allEntries.RemoveRange(0, 50_000);
+                trimmed = true;
+            }
+        }
+
+        _arrivedWhileFiltering?.Add(entry);
+        if (CurrentFilter().Matches(entry))
+            FilteredEntries.Add(entry);
+
+        if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
+    }
+
+    /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>
+    private void ReportSaveState(bool saved)
+    {
+        if (saved != _saveFailed) return;
+        _saveFailed = !saved; // set first, because the message below is an entry to save as well
+        if (saved) AddMessage($"Protokolldatei wird wieder geschrieben ({LogFilePath})", isError: false);
+        else AddMessage($"Protokolldatei kann nicht geschrieben werden: {_csv.LastError} ({LogFilePath})", isError: true);
+    }
+
+    /// <summary>Tries again to write entries that could not be saved. Returns how many are left.</summary>
+    public int RetrySave()
+    {
+        if (_unsaved.Count > 0) ReportSaveState(SaveUnsaved());
+        return _unsaved.Count;
+    }
+
+    // ── Filtering ─────────────────────────────────────────────────────────────
+
+    private EntryFilter CurrentFilter() =>
+        new(FilterController, FilterBinary, FilterApp, FilterError, SearchText, SearchScope);
+
+    private async Task ApplyFilterAsync()
+    {
+        _filterCts?.Cancel();
+        _filterCts = new CancellationTokenSource();
+        var token   = _filterCts.Token;
+        var filter  = CurrentFilter();
+        var arrived = _arrivedWhileFiltering = new List<LogEntry>();
+
+        List<LogEntry> snapshot;
+        lock (_allEntriesLock)
+            snapshot = new List<LogEntry>(_allEntries);
+
+        List<LogEntry> filtered;
+        try
+        {
+            filtered = await Task.Run(() =>
+            {
+                var result = new List<LogEntry>(snapshot.Count);
+                foreach (var e in snapshot)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (filter.Matches(e)) result.Add(e);
+                }
+                return result;
+            }, token);
+        }
+        catch (OperationCanceledException) { return; }
+
+        await Application.Current.Dispatcher.InvokeAsync(() =>
+        {
+            if (token.IsCancellationRequested) return; // replaced by a newer filter or cleared
+            _arrivedWhileFiltering = null;
+            FilteredEntries.ReplaceAll(filtered.Concat(arrived.Where(filter.Matches)));
+        });
+    }
+
+    // ── Import ────────────────────────────────────────────────────────────────
+
+    /// <summary>Imports export files. A file that cannot be read is reported as an error entry.</summary>
+    public async Task ImportXmlAsync(params string[] filePaths)
+    {
+        foreach (string path in filePaths)
+        {
+            try
+            {
+                var entries = await XmlImportService.ImportAsync(path, ShowDate, _decoder.ExecuteAsync);
+                if (entries.Count == 0) throw new InvalidDataException("Die Datei enthält keine Protokolleinträge");
+                AddEntries(entries);
+            }
+            catch (Exception ex)
+            {
+                AddMessage($"Import: {FileErrorText.Describe(ex)} ({path})", isError: true);
+            }
+        }
+    }
+
+    // ── Decoder ───────────────────────────────────────────────────────────────
+
+    /// <summary>Decoder script that is loaded if no other one is given, as in the Delphi version.</summary>
+    public static string DefaultDecoderPath => Path.Combine(AppContext.BaseDirectory, "Decoder.kld");
+
+    /// <summary>Loads a decoder script. Problems are reported as an error entry in the list.</summary>
+    public async Task<bool> LoadAndCompileDecoderAsync(string path)
+    {
+        DecoderPath = path;
+        string error;
+        try
+        {
+            string script = await DecoderScriptService.LoadScriptAsync(path);
+            if (await _decoder.CompileAsync(script)) return true;
+            error = _decoder.LastCompileError;
+        }
+        catch (FileNotFoundException) { error = "Datei nicht gefunden"; }
+        catch (DirectoryNotFoundException) { error = "Datei nicht gefunden"; }
+        catch (Exception ex) { error = ex.Message; }
+
+        string firstLine = error.Split('\n')[0].TrimEnd();
+        AddMessage($"Decoder: {firstLine} ({path})", isError: true, error.Contains('\n') ? error : "");
+        return false;
+    }
+
+    public string DecoderLastError => _decoder.LastCompileError;
+    public DecoderScriptService Decoder => _decoder;
+
+    // ── Connection events ─────────────────────────────────────────────────────
+
+    private void OnConnectionStatusChanged(object? sender, bool connected)
+    {
+        RunOnUi(() =>
+        {
+            IsConnected = connected;
+            StatusText  = connected ? $"Verbunden mit {IpAddress}:{Port}" : "Nicht verbunden";
+        });
+    }
+
+    private void OnStatusMessage(object? sender, StatusEventArgs e)
+    {
+        RunOnUi(() =>
+        {
+            StatusText = e.Text;
+            // Retries that keep failing for the same reason would flood the log
+            if (!e.IsRepeat) AddMessage(e.Text, e.IsError);
+        });
+    }
+
+    // ── USB ───────────────────────────────────────────────────────────────────
+
+    public void OnUsbArrived(char drive)
+    {
+        UsbDrive      = drive;
+        UsbDriveLabel = $"Export ({drive}:)";
+    }
+
+    public void OnUsbRemoved(char drive)
+    {
+        if (UsbDrive == drive)
+        {
+            UsbDrive      = null;
+            UsbDriveLabel = "Export";
+        }
+    }
+
+    // ── Scheduled operations ──────────────────────────────────────────────────
+
+    private void OnMemoryCheck(object? sender, System.Timers.ElapsedEventArgs e)
+    {
+        long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        long used      = GC.GetTotalMemory(false);
+        if (available > 0 && used > available / 2)
+            Application.Current?.Dispatcher.InvokeAsync(ExportAndClear);
+    }
+
+    private void OnAutoSaveCheck(object? sender, EventArgs e)
+    {
+        RetrySave();
+
+        var now = DateTime.Now;
+        if (now < _nextAutoSave) return;
+        _nextAutoSave = NextAutoSave(now);
+        ExportAndClear();
+    }
+
+    /// <summary>The next 02:00 after the given time.</summary>
+    internal static DateTime NextAutoSave(DateTime now)
+    {
+        var today = now.Date.AddHours(2);
+        return now < today ? today : today.AddDays(1);
+    }
+
+    // ── Apply command-line settings ───────────────────────────────────────────
+
+    public void ApplyArgs(AppArgs args)
+    {
+        if (!string.IsNullOrEmpty(args.Ip))          IpAddress         = args.Ip;
+        if (args.Port.HasValue)                      Port              = args.Port.Value;
+        if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
+        if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
+        _ = StartAsync(args);
+    }
+
+    private async Task StartAsync(AppArgs args)
+    {
+        // The decoder comes first, so the first messages after connecting are decoded already
+        if (!string.IsNullOrEmpty(args.DecoderPath))  await LoadAndCompileDecoderAsync(args.DecoderPath);
+        else if (File.Exists(DefaultDecoderPath))     await LoadAndCompileDecoderAsync(DefaultDecoderPath);
+
+        if (args.AutoConnect && !IsConnectionRequested) await ToggleConnectAsync();
+    }
+
+    // ── IDisposable ───────────────────────────────────────────────────────────
+
+    public void Dispose()
+    {
+        _searchDebounceTimer.Stop();
+        _autoSaveTimer.Stop();
+        _tcp.Dispose();
+        if (UsbDrive is { } drive)
+        {
+            // Closing exports to the USB drive as well, so wait until the files are complete
+            try
+            {
+                SaveUnsaved();
+                try { _usbCopy.Wait(); } catch (AggregateException) { /* already reported */ }
+                _csv.CopyToUsb(drive);
+            }
+            catch (Exception ex) { AddMessage($"USB-Export auf {drive}: fehlgeschlagen: {FileErrorText.Describe(ex)}", isError: true); }
+        }
+        SaveUnsaved();
+        _memoryCheckTimer.Dispose();
+        _filterCts?.Dispose();
+    }
+}
+
+/// <summary>Parsed command-line arguments</summary>
+public sealed class AppArgs
+{
+    public const string HelpText = """
+        Mögliche Parameter:
+        -IP gefolgt von einem Leerzeichen und der IP-Adresse
+        -Port gefolgt von einem Leerzeichen und dem Port
+        -Path gefolgt von einem Leerzeichen und dem Pfad für das Logfile
+        -AutoConnect Automatisches Verbinden nach dem Programmstart
+        -Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel
+        -Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript
+        -FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien
+        """;
+
+    public bool    ShowHelp    { get; set; }
+    public string? Ip          { get; set; }
+    public int?    Port        { get; set; }
+    public string? Path        { get; set; }
+    public bool    AutoConnect { get; set; }
+    public string? WindowTitle { get; set; }
+    public string? DecoderPath { get; set; }
+    public int?    FileCount   { get; set; }
+
+    public static AppArgs Parse(string[] args)
+    {
+        var result = new AppArgs();
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i].ToLowerInvariant())
+            {
+                case "-ip"        when i + 1 < args.Length: result.Ip          = args[++i]; break;
+                case "-port"      when i + 1 < args.Length: result.Port        = int.TryParse(args[++i], out int p) ? p : null; break;
+                case "-path"      when i + 1 < args.Length: result.Path        = args[++i]; break;
+                case "-name"      when i + 1 < args.Length: result.WindowTitle = args[++i]; break;
+                case "-decoder"   when i + 1 < args.Length: result.DecoderPath = args[++i]; break;
+                case "-filecount" when i + 1 < args.Length: result.FileCount   = int.TryParse(args[++i], out int f) ? f : null; break;
+                case "?" or "-?" or "/?":                    result.ShowHelp    = true; break;
+                case "-autoconnect":                         result.AutoConnect = true; break;
+            }
+        }
+        return result;
+    }
+}

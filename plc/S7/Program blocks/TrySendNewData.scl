@@ -1,0 +1,87 @@
+﻿NAMESPACE _GLIB
+FUNCTION "TrySendNewData" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      b_Sending : Bool;
+   END_VAR
+
+   VAR_IN_OUT 
+      usi_Lfd_Nr_Send : USInt;
+      Window : S_DebugWindowType;
+      b_Communicate : Bool;
+      SendBuffer : Array[0.._.DebugMaxSendDataSize] of Byte;
+      u16SendDataLength : UInt;
+   END_VAR
+
+   VAR_TEMP 
+      ui_SlotIndex : UInt;
+      usi_NextSeqNum : USInt;
+      i_Temp : Int;
+      TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
+   END_VAR
+
+
+BEGIN
+	    // Only try to send if we have data and window space
+	    IF #Window.WindowUsed >= #Window.WindowSize OR DebuggingCom.Data.Size <= 0 OR #b_Sending OR #b_Communicate THEN
+	        RETURN;
+	    END_IF;
+	    
+	    // Find an empty slot
+	    #ui_SlotIndex := FindEmptyWindowSlot(#Window);
+	    
+	    IF #ui_SlotIndex >= _.DebugMaxWindowSize THEN
+	        RETURN;
+	    END_IF;
+	    
+	    // Get next telegram number
+	    #usi_NextSeqNum := GetNextTelegramNo(#usi_Lfd_Nr_Send);
+	    
+	    // Prepare the data packet
+	    #i_Temp := (DebuggingCom.Data.Index + (- (DebuggingCom.Data.Size) + _.DebugBufferSize)) MOD _.DebugBufferSize;
+	    MakeData(
+	             iq_Data := DebuggingCom.Data.Data[#i_Temp],
+	             iq_Result := #TempArray
+	    );
+	    
+	    IF DebuggingCom.Data.Data[#i_Temp].DataType = E_DebugDataType#DebugString THEN
+	        MakeSendData(
+	                     i_DataLength := _.DebugDataLengthString,
+	                     i_LfdNr := #usi_NextSeqNum,
+	                     i_TelegrammType := 16#3032,
+	                     iq_SourceData := #TempArray,
+	                     iq_Result := #SendBuffer
+	        );
+	        #u16SendDataLength := _.DebugSendDataLengthDebug;
+	    ELSE
+	        MakeSendData(
+	                     i_DataLength := _.DebugDataLengthData,
+	                     i_LfdNr := #usi_NextSeqNum,
+	                     i_TelegrammType := 16#3033,
+	                     iq_SourceData := #TempArray,
+	                     iq_Result := #SendBuffer
+	        );
+	        #u16SendDataLength := _.DebugSendDataLengthData;
+	    END_IF;
+	    
+	    // Record packet information in window
+	    #Window.WindowSlots[#ui_SlotIndex].InUse := TRUE;
+	    #Window.WindowSlots[#ui_SlotIndex].Resend := FALSE;
+	    #Window.WindowSlots[#ui_SlotIndex].SequenceNumber := #usi_NextSeqNum;
+	    #Window.WindowSlots[#ui_SlotIndex].SendTime := TIME_TCK();
+	    #Window.WindowSlots[#ui_SlotIndex].RetryCount := 0;
+	    #Window.WindowSlots[#ui_SlotIndex].Data := #SendBuffer;
+	    #Window.WindowSlots[#ui_SlotIndex].DataLength := #u16SendDataLength;
+	    
+	    // Update window tracking
+	    #Window.WindowUsed := #Window.WindowUsed + 1;
+	    
+	    // Send the data
+	    #b_Communicate := TRUE;
+	    
+	    // Update data index
+	    DebuggingCom.Data.Size := DebuggingCom.Data.Size - 1;
+END_FUNCTION
+END_NAMESPACE
+

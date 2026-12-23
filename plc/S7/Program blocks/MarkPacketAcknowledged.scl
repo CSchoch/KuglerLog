@@ -1,0 +1,50 @@
+﻿NAMESPACE _GLIB
+FUNCTION "MarkPacketAcknowledged" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      i_SequenceNumber : USInt;
+   END_VAR
+
+   VAR_IN_OUT 
+      iq_Window : S_DebugWindowType;
+   END_VAR
+
+   VAR_TEMP 
+      Temp : UInt;
+      SlotIndex : UInt;
+      NewBase : UInt;
+      SlidesCount : UInt;
+   END_VAR
+
+
+BEGIN
+	// Find the window slot with this sequence number
+	FOR #Temp := 0 TO _.DebugMaxWindowSize - 1 DO
+	    #SlotIndex := (#iq_Window.WindowBase + #Temp) MOD _.DebugMaxWindowSize;
+	    
+	    IF #iq_Window.WindowSlots[#SlotIndex].InUse AND #iq_Window.WindowSlots[#SlotIndex].SequenceNumber = #i_SequenceNumber THEN
+	        // Mark as acknowledged
+	        #iq_Window.WindowSlots[#SlotIndex].InUse := FALSE;
+	        #iq_Window.WindowUsed := #iq_Window.WindowUsed - 1;
+	        
+	        // If this is the base of our window, slide the window forward
+	        IF #SlotIndex = #iq_Window.WindowBase THEN
+	            // Find the new base (the next in-use slot)
+	            #NewBase := #iq_Window.WindowBase;
+	            #SlidesCount := 0;
+	            
+	            WHILE NOT #iq_Window.WindowSlots[#NewBase].InUse AND #SlidesCount < _.DebugMaxWindowSize DO
+	                #NewBase := (#NewBase + 1) MOD _.DebugMaxWindowSize;
+	                #SlidesCount := #SlidesCount + 1;
+	            END_WHILE;
+	            
+	            #iq_Window.WindowBase := #NewBase;
+	        END_IF;
+	        
+	        EXIT;
+	    END_IF;
+	END_FOR;
+END_FUNCTION
+END_NAMESPACE
+

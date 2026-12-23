@@ -1,0 +1,52 @@
+﻿NAMESPACE _GLIB
+FUNCTION "AddDebugData" : Void
+{ S7_Optimized_Access := 'TRUE' ; Published := 'TRUE' }
+VERSION : 0.1
+//======= Add_Debug_Data ===========================================================
+// Funktion         : Diese Funktion f�gt einen neuen Text, neue Daten und die aktuelle Zeit zum Puffer hinzu 
+//                    
+// Eingansparameter : 
+//               str_Text            : zu schreibender Text (STRING[80])
+//               i_DataType          : Datentyp in aby_Data (INT)   
+//               aby_Data            : Daten (ARRAY[0..1372] OF BYTE) 
+//               ui_DataSize         : L�nge der �bergebenen Daten (UINT)
+//
+// R�ckgabewert : 
+// 
+// Unterprogramme   : keine
+//
+// Ben�tigte Units  :   
+// 
+// Aenderungen      : 
+//
+// Aenderungsdatum  :
+//
+//----------------------------------------------------------------------------------------       
+   VAR_INPUT 
+      i_Text : String;
+      i_DataType : Int;
+      i_Data : Array[0.._.DebugDataLengthPureData] of Byte;
+      i_DataSize : UInt;
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+      IntReturn : Int;
+      DateTime : Date_And_Time;
+   END_VAR
+
+
+BEGIN
+	#IntReturn := RD_LOC_T(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataType := E_DebugDataType#DebugData;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataSize := MIN(IN1 := #i_DataSize, IN2 := _.DebugDataLengthPureData);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index]."Time" := DT_TO_TOD(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index]."Date" := DT_TO_DATE(#DateTime);
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].Description := #i_Text;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataArrayType := #i_DataType;
+	DebuggingCom.Data.Data[DebuggingCom.Data.Index].Data := #i_Data;
+	DebuggingCom.Data.Index := (DebuggingCom.Data.Index + 1) MOD _.DebugBufferSize;
+	DebuggingCom.Data.Size := MIN(IN1 := DebuggingCom.Data.Size + 1,  IN2 :=(_.DebugBufferSize));
+END_FUNCTION
+END_NAMESPACE
+

@@ -1,0 +1,14 @@
+<Application x:Class="KuglerLog.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <!-- Boolean inverter for disabling IP/Port while connected -->
+        <BooleanToVisibilityConverter x:Key="BoolToVisConverter"/>
+
+        <!-- Inline value converters defined in code-behind -->
+        <local:InvertBoolConverter x:Key="InvertBoolConverter"
+                                   xmlns:local="clr-namespace:KuglerLog"/>
+        <local:EnumToIntConverter  x:Key="EnumToIntConverter"
+                                   xmlns:local="clr-namespace:KuglerLog"/>
+    </Application.Resources>
+</Application>

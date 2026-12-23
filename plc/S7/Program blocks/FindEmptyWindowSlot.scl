@@ -1,0 +1,33 @@
+﻿NAMESPACE _GLIB
+FUNCTION "FindEmptyWindowSlot" : UInt
+{ S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
+VERSION : 0.1
+   VAR_IN_OUT 
+      iq_Window : S_DebugWindowType;
+   END_VAR
+
+   VAR_TEMP 
+      Start : UInt;
+      Temp : UInt;
+      SlotIndex : UInt;
+   END_VAR
+
+
+BEGIN
+	// Start searching from the current base
+	#Start := #"iq_Window".WindowBase;
+	
+	FOR #Temp := 0 TO _.DebugMaxWindowSize - 1 DO
+	    #SlotIndex := (#Start + #Temp) MOD _.DebugMaxWindowSize;
+	    
+	    IF NOT #"iq_Window".WindowSlots[#SlotIndex].InUse THEN
+	        #FindEmptyWindowSlot := #SlotIndex;
+	        RETURN;
+	    END_IF;
+	END_FOR;
+	
+	// No empty slots found
+	#FindEmptyWindowSlot := _.DebugMaxWindowSize;
+END_FUNCTION
+END_NAMESPACE
+
