@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using KuglerLog.Helpers;
 using KuglerLog.Models;
 
 namespace KuglerLog.Services;
@@ -42,10 +43,17 @@ public sealed class CsvExportService : IDisposable
 
     // ── Write ─────────────────────────────────────────────────────────────────
 
+    /// <summary>Reason why the last write failed.</summary>
+    public string LastError { get; private set; } = "";
+
     /// <summary>Appends one entry. Returns false if it could not be written.</summary>
     public bool Write(LogEntry entry)
     {
-        if (string.IsNullOrEmpty(_logFilePath)) return false;
+        if (string.IsNullOrEmpty(_logFilePath))
+        {
+            LastError = "Kein Dateiname angegeben";
+            return false;
+        }
 
         lock (_lock)
         {
@@ -62,7 +70,7 @@ public sealed class CsvExportService : IDisposable
             {
                 // Reset writer on failure so next call retries
                 CloseWriter();
-                System.Diagnostics.Debug.WriteLine($"CSV write error: {ex.Message}");
+                LastError = FileErrorText.Describe(ex);
                 return false;
             }
         }

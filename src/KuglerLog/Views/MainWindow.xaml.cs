@@ -24,6 +24,7 @@ public partial class MainWindow : Window
         vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
 
         Loaded += OnLoaded;
+        Closing += OnClosing;
         Closed += OnClosed;
     }
 
@@ -32,6 +33,19 @@ public partial class MainWindow : Window
         // Hook WndProc for USB device change messages
         var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         source?.AddHook(_usb.WndProc);
+    }
+
+    /// <summary>Warns before entries are lost that could not be written to the log file.</summary>
+    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        int unsaved = _vm.RetrySave();
+        if (unsaved == 0) return;
+
+        var answer = MessageBox.Show(this,
+            $"Die Protokolldatei kann nicht geschrieben werden:\n{_vm.LogFilePath}\n\n" +
+            $"{unsaved} Einträge sind nicht gespeichert und gehen beim Schließen verloren. Trotzdem schließen?",
+            "Kugler Log", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        e.Cancel = answer != MessageBoxResult.Yes;
     }
 
     private void OnClosed(object? sender, EventArgs e)

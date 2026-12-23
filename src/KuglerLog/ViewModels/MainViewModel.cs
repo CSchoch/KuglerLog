@@ -29,6 +29,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // Entries not yet in the log file. Normally empty, because every entry is written as it
     // arrives; fills up only while the file cannot be written. UI thread only.
     private readonly Queue<LogEntry> _unsaved = new();
+    private bool _saveFailed;
 
     // ── Bound collections ─────────────────────────────────────────────────────
 
@@ -128,7 +129,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnFilterAppChanged(bool value)            => _ = ApplyFilterAsync();
     partial void OnFilterErrorChanged(bool value)          => _ = ApplyFilterAsync();
 
-    partial void OnLogFilePathChanged(string value) => _csv.LogFilePath = value;
+    partial void OnLogFilePathChanged(string value)
+    {
+        _csv.LogFilePath = value;
+        RetrySave();
+    }
 
     partial void OnShowDateChanged(bool value)
     {
@@ -165,7 +170,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ExportAndClear()
     {
         // Entries are already in the file; only those that failed earlier are written here
-        if (!SaveUnsaved())
+        if (RetrySave() > 0)
         {
             StatusText = "Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert";
             return;
@@ -249,7 +254,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
-        SaveUnsaved();
+        bool saved = SaveUnsaved();
         if (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
 
         _arrivedWhileFiltering?.Add(entry);
@@ -257,6 +262,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
             FilteredEntries.Add(entry);
 
         if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
+
+        ReportSaveState(saved);
+    }
+
+    /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>
+    private void ReportSaveState(bool saved)
+    {
+        if (saved != _saveFailed) return;
+        _saveFailed = !saved; // set first, because the message below is an entry to save as well
+        if (saved) AddMessage($"Protokolldatei wird wieder geschrieben ({LogFilePath})", isError: false);
+        else AddMessage($"Protokolldatei kann nicht geschrieben werden: {_csv.LastError} ({LogFilePath})", isError: true);
+    }
+
+    /// <summary>Tries again to write entries that could not be saved. Returns how many are left.</summary>
+    public int RetrySave()
+    {
+        if (_unsaved.Count > 0) ReportSaveState(SaveUnsaved());
+        return _unsaved.Count;
     }
 
     // ── Filtering ─────────────────────────────────────────────────────────────
@@ -398,6 +421,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnAutoSaveCheck(object? sender, EventArgs e)
     {
+        RetrySave();
+
         var now = DateTime.Now;
         if (now.Hour == 2 && now.Date != _lastAutoSave)
         {
