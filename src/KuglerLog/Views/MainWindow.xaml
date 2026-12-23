@@ -20,6 +20,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
             <RowDefinition Height="*"/>     <!-- log list -->
+            <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
             <RowDefinition Height="Auto"/>  <!-- bottom bar -->
         </Grid.RowDefinitions>
 
@@ -31,23 +32,25 @@
                 <TextBox x:Name="tbIp"
                          Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
                          Width="130" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnected, Converter={StaticResource InvertBoolConverter}}"/>
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
 
                 <Label Content="Port:" VerticalAlignment="Center"/>
                 <TextBox x:Name="tbPort"
                          Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
                          Width="55" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnected, Converter={StaticResource InvertBoolConverter}}"/>
+                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
 
                 <!-- Connect toggle: IsChecked is OneWay — only the Command changes state -->
                 <ToggleButton Content="{Binding ConnectLabel}"
-                              IsChecked="{Binding IsConnected, Mode=OneWay}"
+                              IsChecked="{Binding IsConnectionRequested, Mode=OneWay}"
                               Command="{Binding ToggleConnectCommand}"
                               Width="90" VerticalAlignment="Center" Margin="4,0"/>
 
                 <Separator/>
 
+                <!-- Explicit default style: otherwise the ToolBar draws the box as a flat button -->
                 <CheckBox Content="Datum"
+                          Style="{StaticResource {x:Type CheckBox}}"
                           IsChecked="{Binding ShowDate}"
                           VerticalAlignment="Center" Margin="4,0"/>
 
@@ -82,28 +85,40 @@
                   VirtualizingPanel.CacheLengthUnit="Page"
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Extended"
+                  ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
+                  IsKeyboardFocusWithinChanged="LvLog_IsKeyboardFocusWithinChanged"
+                  IsTextSearchEnabled="False"
+                  PreviewTextInput="LvLog_PreviewTextInput"
+                  PreviewKeyDown="LvLog_PreviewKeyDown"
+                  PreviewMouseDown="LvLog_PreviewMouseDown"
+                  SelectionChanged="LvLog_SelectionChanged"
+                  SizeChanged="LvLog_SizeChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>
                 <GridView>
+                    <GridView.ColumnHeaderContextMenu>
+                        <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
+                    </GridView.ColumnHeaderContextMenu>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
-                                    Width="140"/>
+                                    Width="150"/>
                     <GridViewColumn Header="Zeit"
                                     DisplayMemberBinding="{Binding DeviceTimeFormatted}"
-                                    Width="110"/>
-                    <GridViewColumn Header="Text"
+                                    Width="150"/>
+                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <GridViewColumn x:Name="colText" Header="Text"
                                     DisplayMemberBinding="{Binding Text}"
                                     Width="280"/>
                     <GridViewColumn Header="Typ"
                                     DisplayMemberBinding="{Binding EntryTypeLabel}"
-                                    Width="Auto"/>
+                                    Width="110"/>
                 </GridView>
             </ListView.View>
 
             <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
-                <ContextMenu>
+                <ContextMenu Closed="ListMenu_Closed">
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
                               IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
@@ -119,8 +134,17 @@
             </ListView.ContextMenu>
         </ListView>
 
+        <!-- Shows what was typed in the list to jump to an entry -->
+        <Border x:Name="jumpBar" Grid.Row="2" Visibility="Collapsed"
+                Background="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="1" Padding="6,3">
+            <TextBlock x:Name="tbJump"
+                       Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+        </Border>
+
         <!-- ── Bottom bar ──────────────────────────────────────────────── -->
-        <Grid Grid.Row="2" Margin="4,2">
+        <Grid Grid.Row="3" Margin="4,2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -130,6 +154,8 @@
             <!-- Log file path -->
             <DockPanel Grid.Column="0">
                 <Label Content="Protokolldatei:" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                <Button Content="…" DockPanel.Dock="Right" Width="24" Margin="2,2,0,2"
+                        ToolTip="Logdatei auswählen" Click="BtLogFile_Click"/>
                 <TextBox Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
                          VerticalAlignment="Center"
                          ToolTip="{Binding LogFilePath}"/>
@@ -140,7 +166,7 @@
                     Content="{Binding UsbDriveLabel}"
                     Command="{Binding ExportAndClearCommand}"
                     Width="100" Margin="4,2"
-                    ToolTip="Protokolldatei schreiben und Liste leeren"/>
+                    ToolTip="Liste leeren und das Protokoll auf den angezeigten USB-Stick kopieren"/>
 
             <!-- Status -->
             <StatusBar Grid.Column="2" MinWidth="160">

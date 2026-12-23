@@ -455,7 +455,7 @@ begin
   end;
   if Binary in AEntryType then
   begin
-    Result := Result + 'Binï¿½r, ';
+    Result := Result + 'Binär, ';
   end;
   if Error in AEntryType then
   begin
@@ -587,12 +587,12 @@ var
   bConnect : Boolean;
   sDecoderFilename : string;
 const
-  sMESSAGE : PChar = 'Mï¿½gliche Parameter:' + #13#10 + '-IP gefolgt von einem Leerzeichen und der IP-Addresse' + #13#10 +
+  sMESSAGE : PChar = 'Mögliche Parameter:' + #13#10 + '-IP gefolgt von einem Leerzeichen und der IP-Addresse' + #13#10 +
     '-Port gefolgt von einem Leerzeichen und dem Port' + #13#10 +
-    '-Path gefolgt von einem Leerzeichen und dem Pfad fï¿½r das Logfile' + #13#10 +
+    '-Path gefolgt von einem Leerzeichen und dem Pfad für das Logfile' + #13#10 +
     '-AutoConnect Automatisches verbinden nach dem Programmstart' + #13#10 +
-    '-Name gefolgt von einem Leerzeichen und dem zusï¿½tzlichen Programmtitel' + #13#10 +
-    '-Decoder gefolgt von einem Leerzeichen und dem Pfad fï¿½r das Decoderscript' + #13#10 +
+    '-Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel' + #13#10 +
+    '-Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript' + #13#10 +
     '-FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien';
 
 begin

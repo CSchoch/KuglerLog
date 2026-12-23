@@ -18,7 +18,7 @@ namespace KuglerLog.Services;
 ///   01 → 6 hdr + 85 payload + 1 ETX = 92 bytes total
 ///   02 → 6 hdr + 90 payload + 1 ETX = 97 bytes total
 ///   03 → 6 hdr + 1449 payload + 1 ETX = 1456 bytes total
-///   04 → 6 hdr + 87 payload + 1 ETX = 94 bytes total (Type01 + 2 spare bytes)
+///   04 → Type01 + CRLF = 94 bytes total (Adept; ETX before or after the CRLF)
 /// </summary>
 public sealed class TcpDebugConnection : IDisposable
 {
@@ -33,10 +33,17 @@ public sealed class TcpDebugConnection : IDisposable
     // Shared epoch for Type02/03 date decoding — avoids per-telegram allocation
     private static readonly DateTime Epoch = new(1991, 12, 31);
 
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(2);
+
     private TcpClient? _client;
     private NetworkStream? _stream;
     private CancellationTokenSource? _cts;
-    private Task? _receiveTask;
+    private Task? _connectionTask;
+
+    // Last telegram handled. The PLC resends it unchanged when an ACK got lost, possibly after
+    // a reconnect, so this is kept across connections.
+    private byte[]? _lastTelegram;
 
     private bool _showDate;
     // Prevents raising ConnectionStatusChanged(false) more than once when already disconnected
@@ -44,8 +51,13 @@ public sealed class TcpDebugConnection : IDisposable
 
     public event EventHandler<LogEntry>? EntryReceived;
     public event EventHandler<bool>? ConnectionStatusChanged;
-    public event EventHandler<string>? StatusMessage;
-    public event EventHandler<BinaryDataEventArgs>? BinaryDataReceived;
+    public event EventHandler<StatusEventArgs>? StatusMessage;
+
+    /// <summary>
+    /// Turns the payload of a type 03 telegram into display text. Awaited before the entry is
+    /// raised, so the entry already carries the decoded text.
+    /// </summary>
+    public Func<int, byte[], Task<string>>? DataDecoder { get; set; }
 
     public bool IsConnected => _client?.Connected == true;
 
@@ -53,52 +65,119 @@ public sealed class TcpDebugConnection : IDisposable
 
     // ── Connect / Disconnect ────────────────────────────────────────────────
 
-    public async Task ConnectAsync(string ip, int port, CancellationToken externalToken = default)
+    /// <summary>
+    /// Starts connecting and keeps the connection alive: a failed attempt or a dropped
+    /// connection is retried until <see cref="DisconnectAsync"/> is called.
+    /// </summary>
+    public async Task ConnectAsync(string ip, int port)
     {
         await DisconnectAsync();
 
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(externalToken);
-        var token = _cts.Token;
-
-        _client = new TcpClient();
-        // No ReceiveTimeout: a timeout fires IOException that is indistinguishable from
-        // a real disconnect. Cancellation via token handles shutdown instead.
-        _client.SendTimeout = 2000;
-
-        try
-        {
-            await _client.ConnectAsync(ip, port, token);
-            _stream = _client.GetStream();
-            RaiseConnectionStatus(true);
-            StatusMessage?.Invoke(this, $"Verbunden mit {ip}:{port}");
-
-            _receiveTask = ReceiveLoopAsync(token);
-        }
-        catch (Exception ex)
-        {
-            StatusMessage?.Invoke(this, $"Verbindungsfehler: {ex.Message}");
-            RaiseConnectionStatus(false);
-            Cleanup();
-        }
+        _cts = new CancellationTokenSource();
+        _connectionTask = RunConnectionAsync(ip, port, _cts.Token);
     }
 
     public async Task DisconnectAsync()
     {
         _cts?.Cancel();
-        if (_receiveTask is not null)
+        if (_connectionTask is not null)
         {
-            try { await _receiveTask.ConfigureAwait(false); } catch { /* ignored */ }
-            _receiveTask = null;
+            await _connectionTask;
+            _connectionTask = null;
         }
-        Cleanup();
+        _cts?.Dispose();
+        _cts = null;
         RaiseConnectionStatus(false);
     }
 
-    private void Cleanup()
+    private async Task RunConnectionAsync(string ip, int port, CancellationToken token)
+    {
+        string lastError = "";
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await OpenAsync(ip, port, token);
+                RaiseConnectionStatus(true);
+                RaiseStatus($"Verbunden mit {ip}:{port}", isError: false);
+                lastError = "";
+
+                await ReceiveLoopAsync(token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                string prefix = _reportedConnected ? "Verbindung getrennt" : "Verbindungsfehler";
+                RaiseConnectionStatus(false);
+                string error = $"{prefix}: {DescribeError(ex)} – neuer Versuch…";
+                RaiseStatus(error, isError: true, isRepeat: error == lastError);
+                lastError = error;
+            }
+            catch (Exception) { /* shutdown requested via token */ }
+            finally
+            {
+                CloseSocket();
+            }
+
+            try { await Task.Delay(ReconnectDelay, token); }
+            catch (OperationCanceledException) { /* shutdown requested via token */ }
+        }
+    }
+
+    /// <summary>
+    /// German text for a connection error. Messages from .NET and Windows come in English or in
+    /// the system language, so socket errors are described by their error code instead.
+    /// </summary>
+    private static string DescribeError(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException socketError)
+                return socketError.SocketErrorCode switch
+                {
+                    SocketError.ConnectionRefused  => "Verbindung abgelehnt",
+                    SocketError.ConnectionReset or
+                    SocketError.ConnectionAborted  => "Verbindung unterbrochen",
+                    SocketError.TimedOut           => "Zeitüberschreitung",
+                    SocketError.HostUnreachable or
+                    SocketError.HostDown           => "Gerät nicht erreichbar",
+                    SocketError.NetworkUnreachable or
+                    SocketError.NetworkDown        => "Netzwerk nicht erreichbar",
+                    SocketError.HostNotFound or
+                    SocketError.TryAgain or
+                    SocketError.NoData             => "Adresse nicht gefunden",
+                    SocketError.AddressNotAvailable => "Ungültige Adresse",
+                    SocketError.AccessDenied       => "Zugriff verweigert",
+                    var code                       => $"Netzwerkfehler {(int)code}"
+                };
+            if (e is ArgumentException)
+                return "Ungültige IP-Adresse oder ungültiger Port";
+        }
+        return ex.Message; // our own messages, already German
+    }
+
+    private async Task OpenAsync(string ip, int port, CancellationToken token)
+    {
+        // No ReceiveTimeout: a timeout fires IOException that is indistinguishable from
+        // a real disconnect. Cancellation via token handles shutdown instead.
+        _client = new TcpClient { SendTimeout = 2000 };
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(ConnectTimeout);
+        try
+        {
+            await _client.ConnectAsync(ip, port, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Keine Antwort von {ip}:{port}");
+        }
+        _stream = _client.GetStream();
+    }
+
+    private void CloseSocket()
     {
         _stream?.Dispose(); _stream = null;
         _client?.Dispose(); _client = null;
-        _cts?.Dispose();    _cts    = null;
     }
 
     // Only raises the event when the reported state actually changes — prevents double-fire.
@@ -109,71 +188,73 @@ public sealed class TcpDebugConnection : IDisposable
         ConnectionStatusChanged?.Invoke(this, connected);
     }
 
+    private void RaiseStatus(string text, bool isError, bool isRepeat = false) =>
+        StatusMessage?.Invoke(this, new StatusEventArgs(text, isError, isRepeat));
+
     // ── Receive loop ─────────────────────────────────────────────────────────
 
     private async Task ReceiveLoopAsync(CancellationToken token)
     {
         var headerBuf = new byte[HEADER_SIZE];
         var singleByte = new byte[1];
-        try
+        while (!token.IsCancellationRequested)
         {
-            while (!token.IsCancellationRequested)
+            // ── Step 1: sync to next STX byte ──────────────────────────
+            // Read one byte at a time until 0x02 is found. This recovers
+            // from framing errors without assuming a specific resync window.
+            singleByte[0] = 0;
+            while (singleByte[0] != STX)
             {
-                // ── Step 1: sync to next STX byte ──────────────────────────
-                // Read one byte at a time until 0x02 is found. This recovers
-                // from framing errors without assuming a specific resync window.
-                singleByte[0] = 0;
-                while (singleByte[0] != STX)
-                {
-                    int n = await _stream!.ReadAsync(singleByte, token);
-                    if (n == 0) throw new IOException("Verbindung vom Server getrennt");
-                }
-                headerBuf[0] = STX;
-
-                // ── Step 2: read remaining 5 header bytes ──────────────────
-                await ReadExactAsync(headerBuf, 1, HEADER_SIZE - 1, token);
-
-                byte seq = headerBuf[1];
-                string typeStr = Encoding.ASCII.GetString(headerBuf, 3, 2);
-
-                if (!int.TryParse(typeStr, out int telegramType) || telegramType < 1 || telegramType > 4)
-                {
-                    StatusMessage?.Invoke(this, $"Unbekannter Telegrammtyp: {typeStr}");
-                    // Remaining header bytes [1..5] may contain another STX — loop re-scans them
-                    // implicitly by reading byte-by-byte again from the stream position.
-                    continue;
-                }
-
-                // ── Step 3: read payload + ETX ─────────────────────────────
-                int payloadSize = PayloadSizes[telegramType];
-                var payload = new byte[payloadSize + 1]; // +1 for ETX
-                await ReadExactAsync(payload, 0, payload.Length, token);
-
-                if (payload[payloadSize] != ETX)
-                {
-                    // Frame boundary is lost — do not process or ACK, re-sync on next STX
-                    StatusMessage?.Invoke(this, "Protokollfehler: ETX erwartet — Synchronisierung");
-                    continue;
-                }
-
-                // ── Step 4: parse, raise, ACK ──────────────────────────────
-                var entry = ParseTelegram(telegramType, payload, seq);
-                if (entry is not null)
-                    EntryReceived?.Invoke(this, entry);
-
-                await SendAckAsync(seq, telegramType, token);
+                int n = await _stream!.ReadAsync(singleByte, token);
+                if (n == 0) throw new IOException("Verbindung vom Server getrennt");
             }
-        }
-        catch (OperationCanceledException) { /* normal shutdown via token — no status change */ }
-        catch (IOException ex) when (!token.IsCancellationRequested)
-        {
-            RaiseConnectionStatus(false);
-            StatusMessage?.Invoke(this, $"Verbindung getrennt: {ex.Message}");
-        }
-        catch (Exception ex) when (!token.IsCancellationRequested)
-        {
-            RaiseConnectionStatus(false);
-            StatusMessage?.Invoke(this, $"Empfangsfehler: {ex.Message}");
+            headerBuf[0] = STX;
+
+            // ── Step 2: read remaining 5 header bytes ──────────────────
+            await ReadExactAsync(headerBuf, 1, HEADER_SIZE - 1, token);
+
+            byte seq = headerBuf[1];
+            string typeStr = Encoding.ASCII.GetString(headerBuf, 3, 2);
+
+            if (!int.TryParse(typeStr, out int telegramType) || telegramType < 1 || telegramType > 4)
+            {
+                RaiseStatus($"Unbekannter Telegrammtyp: {LogEntry.ToHex(headerBuf.AsSpan(3, 2))}", isError: true);
+                // Remaining header bytes [1..5] may contain another STX — loop re-scans them
+                // implicitly by reading byte-by-byte again from the stream position.
+                continue;
+            }
+
+            // ── Step 3: read payload + ETX ─────────────────────────────
+            int payloadSize = PayloadSizes[telegramType];
+            var payload = new byte[payloadSize + 1]; // +1 for ETX
+            await ReadExactAsync(payload, 0, payload.Length, token);
+
+            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it
+            bool etxFound = payload[payloadSize] == ETX
+                            || (telegramType == 4 && payload[payloadSize - 2] == ETX);
+            if (!etxFound)
+            {
+                // Frame boundary is lost — do not process or ACK, re-sync on next STX
+                RaiseStatus("Protokollfehler: ETX erwartet — Synchronisierung", isError: true);
+                continue;
+            }
+
+            // ── Step 4: parse, raise, ACK ──────────────────────────────
+            // A resent telegram is only ACKed again. The whole telegram is compared, not just
+            // the sequence number, because the PLC restarts its numbering on every connection.
+            // Sequence number 0 means the sender does not number its telegrams.
+            byte[] telegram = [.. headerBuf, .. payload];
+            bool isResend = seq != 0 && _lastTelegram is not null
+                            && telegram.AsSpan().SequenceEqual(_lastTelegram);
+            if (!isResend)
+            {
+                var entry = await ParseTelegramAsync(telegramType, payload);
+                EntryReceived?.Invoke(this, entry);
+                EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
+                _lastTelegram = telegram;
+            }
+
+            await SendAckAsync(seq, telegramType, token);
         }
     }
 
@@ -190,7 +271,7 @@ public sealed class TcpDebugConnection : IDisposable
 
     // ── Telegram parsers ──────────────────────────────────────────────────────
 
-    private LogEntry? ParseTelegram(int type, byte[] payload, byte seq)
+    private async Task<LogEntry> ParseTelegramAsync(int type, byte[] payload)
     {
         try
         {
@@ -198,25 +279,44 @@ public sealed class TcpDebugConnection : IDisposable
             {
                 1 => ParseType01(payload),
                 2 => ParseType02(payload),
-                3 => ParseType03(payload),
+                3 => await ParseType03Async(payload),
                 4 => ParseType04(payload),
-                _ => null
+                _ => throw new InvalidDataException($"Unbekannter Telegrammtyp {type}")
             };
         }
         catch (Exception ex)
         {
-            StatusMessage?.Invoke(this, $"Parse-Fehler Typ {type}: {ex.Message}");
-            return null;
+            // The telegram is ACKed either way (the PLC gives up after a few unanswered
+            // resends), so keep its raw bytes in the log instead of losing the message.
+            return LogEntry.Create(DateTime.Now, DateTime.MinValue,
+                                   $"Parse-Fehler Typ {type}: {ex.Message}", LogEntry.ToHex(payload), 0,
+                                   EntryType.Controller | EntryType.Error, _showDate);
         }
     }
 
-    /// <summary>Type 01: 4-byte time + sep + 80-byte text</summary>
+    /// <summary>80-byte message text without spaces and control characters around it.</summary>
+    private static string ReadText(byte[] p, int offset)
+    {
+        string text = ByteHelper.ReadString(p, offset, 80);
+        int start = 0, end = text.Length;
+        while (start < end && text[start] <= ' ') start++;
+        while (end > start && text[end - 1] <= ' ') end--;
+        return text[start..end];
+    }
+
+    // A PLC that sends zero has no time; the entry then shows none, as in Delphi
+    private static DateTime TimeOfDay(int ms) =>
+        ms == 0 ? DateTime.MinValue : DateTime.Today.AddMilliseconds(ms);
+
+    private static DateTime DateAndTime(int days, int ms) =>
+        days == 0 && ms == 0 ? DateTime.MinValue : Epoch.AddDays(days).AddMilliseconds(ms);
+
+    /// <summary>Type 01: 4-byte time (big-endian, unlike types 02/03) + sep + 80-byte text</summary>
     private LogEntry ParseType01(byte[] p)
     {
-        int timeMs  = ByteHelper.ReadInt32LE(p, 0);
-        string text = ByteHelper.ReadString(p, 5, 80);
-        var devTime = DateTime.Today.AddMilliseconds(timeMs);
-        return LogEntry.Create(DateTime.Now, devTime, text, "", 1, EntryType.App, _showDate);
+        int timeMs  = ByteHelper.ReadInt32BE(p, 0);
+        string text = ReadText(p, 5);
+        return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 1, EntryType.Controller, _showDate);
     }
 
     /// <summary>Type 02: 4-byte time + sep + 4-byte date + sep + 80-byte text</summary>
@@ -224,43 +324,37 @@ public sealed class TcpDebugConnection : IDisposable
     {
         int timeMs  = ByteHelper.ReadInt32LE(p, 0);
         int dateVal = ByteHelper.ReadInt32LE(p, 5);
-        string text = ByteHelper.ReadString(p, 10, 80);
-        var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
-        return LogEntry.Create(DateTime.Now, devTime, text, "", 2, EntryType.App, _showDate);
+        string text = ReadText(p, 10);
+        var devTime = DateAndTime(dateVal, timeMs);
+        return LogEntry.Create(DateTime.Now, devTime, text, "", 2, EntryType.Controller, _showDate);
     }
 
     /// <summary>
     /// Type 03: like Type02 + 2-byte dataType + 1355-byte binary data.
-    /// The binary data is formatted using the decoder script (handled by MainViewModel).
+    /// The binary data is formatted by <see cref="DataDecoder"/>. Without decoded text it stays
+    /// empty, as in Delphi; the bytes are in the raw entry.
     /// </summary>
-    private LogEntry ParseType03(byte[] p)
+    private async Task<LogEntry> ParseType03Async(byte[] p)
     {
         int timeMs     = ByteHelper.ReadInt32LE(p, 0);
         int dateVal    = ByteHelper.ReadInt32LE(p, 5);
-        string text    = ByteHelper.ReadString(p, 10, 80);
+        string text    = ReadText(p, 10);
         short dtype    = ByteHelper.ReadInt16LE(p, 91);
         byte[] binData = p.AsSpan(94, 1355).ToArray();
 
-        var devTime = Epoch.AddDays(dateVal).AddMilliseconds(timeMs);
+        var devTime = DateAndTime(dateVal, timeMs);
 
-        // Build hex representation as fallback data string
-        var hexSb = new System.Text.StringBuilder(binData.Length * 4);
-        foreach (var b in binData) hexSb.Append($"[{b:X2}]");
+        string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
 
-        var entry = LogEntry.Create(DateTime.Now, devTime, text, hexSb.ToString(), 3, EntryType.Binary, _showDate);
-
-        // Raise for decoder processing in the ViewModel
-        BinaryDataReceived?.Invoke(this, new BinaryDataEventArgs(entry, dtype, binData));
-        return entry;
+        return LogEntry.Create(DateTime.Now, devTime, text, data, 3, EntryType.Controller, _showDate);
     }
 
     /// <summary>Type 04: same as Type01 + 2 spare bytes (Adept format)</summary>
     private LogEntry ParseType04(byte[] p)
     {
-        int timeMs  = ByteHelper.ReadInt32LE(p, 0);
-        string text = ByteHelper.ReadString(p, 5, 80);
-        var devTime = DateTime.Today.AddMilliseconds(timeMs);
-        return LogEntry.Create(DateTime.Now, devTime, text, "", 4, EntryType.App, _showDate);
+        int timeMs  = ByteHelper.ReadInt32BE(p, 0);
+        string text = ReadText(p, 5);
+        return LogEntry.Create(DateTime.Now, TimeOfDay(timeMs), text, "", 4, EntryType.Controller, _showDate);
     }
 
     // ── ACK sender ───────────────────────────────────────────────────────────
@@ -269,8 +363,8 @@ public sealed class TcpDebugConnection : IDisposable
     {
         if (_stream is null) return;
 
-        // ACK type: 11 → type01, 12 → type02, 13 → type03+04
-        string ackType  = telegramType == 1 ? "11" : telegramType == 2 ? "12" : "13";
+        // ACK type: 11 → type01+04, 12 → type02, 13 → type03
+        string ackType  = telegramType == 2 ? "12" : telegramType == 3 ? "13" : "11";
         byte[] ackBytes = Encoding.ASCII.GetBytes(ackType);
 
         var ack = new byte[HEADER_SIZE + 1];
@@ -293,16 +387,18 @@ public sealed class TcpDebugConnection : IDisposable
 
     public void Dispose()
     {
+        // RunConnectionAsync closes the socket itself; closing it here as well unblocks it at once
         _cts?.Cancel();
-        _stream?.Dispose();
-        _client?.Dispose();
-        _cts?.Dispose();
+        CloseSocket();
     }
 }
 
-public sealed class BinaryDataEventArgs(LogEntry entry, short dataType, byte[] data) : EventArgs
+/// <param name="text">Message for the user.</param>
+/// <param name="isError">True for connection and protocol errors.</param>
+/// <param name="isRepeat">True if a retry failed for the same reason as the attempt before.</param>
+public sealed class StatusEventArgs(string text, bool isError, bool isRepeat) : EventArgs
 {
-    public LogEntry Entry  { get; } = entry;
-    public short DataType  { get; } = dataType;
-    public byte[] Data     { get; } = data;
+    public string Text   { get; } = text;
+    public bool IsError  { get; } = isError;
+    public bool IsRepeat { get; } = isRepeat;
 }

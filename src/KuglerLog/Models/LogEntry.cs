@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace KuglerLog.Models;
 
 /// <summary>
@@ -9,7 +11,14 @@ public sealed class LogEntry
 {
     public DateTime Added { get; init; }
     public DateTime DeviceTime { get; init; }
-    public string Text { get; init; } = "";
+
+    /// <summary>Text column. For raw telegrams the hex text is built on demand to save memory.</summary>
+    public string Text { get => RawBytes is null ? _text : ToHex(RawBytes); init => _text = value; }
+    private readonly string _text = "";
+
+    /// <summary>Bytes of a telegram as received; set only for entries of type "Binär".</summary>
+    public byte[]? RawBytes { get; private init; }
+
     public string Data { get; init; } = "";
     public int TelegramType { get; init; }
     public EntryType EntryType { get; init; }
@@ -37,16 +46,52 @@ public sealed class LogEntry
             TelegramType       = telegramType,
             EntryType          = entryType,
             AddedFormatted     = FormatAdded(added, showDate),
-            DeviceTimeFormatted = FormatDeviceTime(deviceTime, showDate),
+            DeviceTimeFormatted = FormatDeviceTime(deviceTime, showDate && HasDeviceDate(telegramType)),
             EntryTypeLabel     = BuildTypeLabel(entryType)
         };
     }
 
-    public static string FormatAdded(DateTime dt, bool showDate) =>
-        showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss") : dt.ToString("HH:mm:ss");
+    /// <summary>Entry that shows a complete telegram as hex bytes. It is not written to the log file.</summary>
+    public static LogEntry CreateRaw(DateTime added, byte[] telegram, bool showDate) => new()
+    {
+        Added          = added,
+        RawBytes       = telegram,
+        EntryType      = EntryType.Controller | EntryType.Binary,
+        AddedFormatted = FormatAdded(added, showDate),
+        EntryTypeLabel = BuildTypeLabel(EntryType.Controller | EntryType.Binary)
+    };
 
+    /// <summary>The same entry with its times formatted with or without date.</summary>
+    public LogEntry WithDate(bool showDate) => RawBytes is null
+        ? Create(Added, DeviceTime, Text, Data, TelegramType, EntryType, showDate)
+        : CreateRaw(Added, RawBytes, showDate);
+
+    public static string ToHex(ReadOnlySpan<byte> bytes)
+    {
+        var sb = new System.Text.StringBuilder(bytes.Length * 4);
+        foreach (byte b in bytes) sb.Append('[').Append(b.ToString("X2")).Append(']');
+        return sb.ToString();
+    }
+
+    /// <summary>Time of arrival with date, whatever the "Datum" option says.</summary>
+    public string AddedFull => FormatAdded(Added, showDate: true);
+
+    /// <summary>Device time, with a date if the telegram has one, whatever the "Datum" option says.</summary>
+    public string DeviceTimeFull => FormatDeviceTime(DeviceTime, HasDeviceDate(TelegramType));
+
+    public static string FormatAdded(DateTime dt, bool showDate) =>
+        Format(dt, showDate);
+
+    /// <summary>Telegram types 01 and 04 contain only a time of day, no date.</summary>
+    public static bool HasDeviceDate(int telegramType) => telegramType is 2 or 3;
+
+    // DateTime.MinValue = no device time (entry was not created from a parsed telegram)
     public static string FormatDeviceTime(DateTime dt, bool showDate) =>
-        showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss.fff") : dt.ToString("HH:mm:ss.fff");
+        dt == DateTime.MinValue ? "" : Format(dt, showDate);
+
+    // Milliseconds after a colon as in the Delphi version, in the list and in the log file
+    private static string Format(DateTime dt, bool showDate) =>
+        dt.ToString(showDate ? "dd.MM.yyyy HH:mm:ss:fff" : "HH:mm:ss:fff", CultureInfo.InvariantCulture);
 
     private static string BuildTypeLabel(EntryType type)
     {
