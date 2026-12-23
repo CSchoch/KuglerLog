@@ -64,7 +64,7 @@ BEGIN
 	#Pos := #Pos + 1;
 	
 	// Daten einfügen
-	FOR #Pointer := 0 TO MIN(IN1 := #i_DataLength, IN2 := _.DebugMaxSendDataSize - 7) - 1 DO
+	FOR #Pointer := 0 TO MIN(IN1 := #i_DataLength, IN2 := _.DebugMaxSendDataSize - 6) - 1 DO
 	    #iq_Result[#Pos] := #iq_SourceData[#Pointer];
 	    #Pos := #Pos + 1;
 	END_FOR;

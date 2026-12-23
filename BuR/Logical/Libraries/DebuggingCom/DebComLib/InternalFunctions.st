@@ -7,8 +7,8 @@ FUNCTION MakeData
 	// Trennbyte
 	by_Temp := 16#2e;
 	brsmemcpy(ADR(aby_Result[4]), ADR(by_Temp), SIZEOF(by_Temp));
-	// Datum (convert to days since 01.01.1992)
-	udi_Temp := swapUDINT(H_TO_NUDINT((DATE_TO_UDINT(Data.dt_Date) - DATE_TO_UDINT(D#1992-01-01)) / 86400));
+	// Datum (convert to days since 31.12.1991)
+	udi_Temp := swapUDINT(H_TO_NUDINT((DATE_TO_UDINT(Data.dt_Date) - DATE_TO_UDINT(D#1991-12-31)) / 86400));
 	brsmemcpy(ADR(aby_Result[5]), ADR(udi_Temp), SIZEOF(udi_Temp));
 	// Trennbyte
 	by_Temp := 16#2e;
