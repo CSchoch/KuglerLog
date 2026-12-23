@@ -90,6 +90,7 @@
                   IsTextSearchEnabled="False"
                   PreviewTextInput="LvLog_PreviewTextInput"
                   PreviewKeyDown="LvLog_PreviewKeyDown"
+                  PreviewMouseDown="LvLog_PreviewMouseDown"
                   SelectionChanged="LvLog_SelectionChanged"
                   SizeChanged="LvLog_SizeChanged"
                   MouseDoubleClick="LvLog_MouseDoubleClick">

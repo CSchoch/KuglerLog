@@ -76,7 +76,15 @@ public partial class MainWindow : Window
     // The menus take the focus from the list while they are open, but still belong to it
     private bool _menuHoldsFocus;
     private bool _focusListOnReturn;
-    private bool _focusIsNew; // no key pressed since the list got the focus
+    private bool _focusIsNew; // the list got the focus without a click, and no key was pressed yet
+    private bool _clicked;
+
+    // A click puts the focus on the right entry itself, also with several selected entries
+    private void LvLog_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _clicked    = true;
+        _focusIsNew = false;
+    }
 
     private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || _menuHoldsFocus;
 
@@ -86,9 +94,10 @@ public partial class MainWindow : Window
     {
         if (lvLog.IsKeyboardFocusWithin)
         {
-            _focusIsNew = true;
+            _focusIsNew = !_clicked;
             return;
         }
+        _clicked = false;
         if (lvLog.ContextMenu.IsOpen || columnMenu.IsOpen) _menuHoldsFocus = true;
         else _scrolledUp = false; // the next new entry scrolls to the end
     }
