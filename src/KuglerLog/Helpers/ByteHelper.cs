@@ -53,7 +53,7 @@ public static class ByteHelper
 
     // .NET only ships code page 1252 through this provider; Encoding.GetEncoding(1252)
     // throws unless the provider has been registered.
-    private static readonly Encoding Windows1252 =
+    internal static readonly Encoding Windows1252 =
         CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
 
     /// <summary>
@@ -72,11 +72,12 @@ public static class ByteHelper
 
     // ── Script helper functions (exposed to Roslyn decoder scripts) ──────────
 
-    // These mirror the Delphi PaxCompiler helper functions available in .kld scripts.
+    // These mirror the helper functions the Delphi version offers to .kld scripts.
 
     public static bool GetBool(byte[] data, int index) => data[index] != 0;
 
     public static byte GetByte(byte[] data, int index) => data[index];
+    public static byte GetUSint(byte[] data, int index) => data[index];
     public static sbyte GetSint(byte[] data, int index) => (sbyte)data[index];
 
     public static ushort GetWord(byte[] data, int index) => ReadUInt16LE(data, index);
@@ -127,25 +128,23 @@ public static class ByteHelper
     public static string GetString(byte[] data, int index, int length) =>
         ReadString(data, index + 2, length).Trim();
 
+    /// <summary>TIME: unsigned 32-bit milliseconds, see <see cref="SimotionTimeToString"/></summary>
+    public static uint GetTime(byte[] data, int index) => ReadUInt32LE(data, index);
+
     /// <summary>
-    /// Converts Simotion TIME value (unsigned 32-bit milliseconds) to human-readable string.
-    /// Format: Xd Xh Xm Xs Xms
+    /// Converts a Simotion TIME value (milliseconds) to its Simotion notation,
+    /// e.g. T#1d_2h_3m_4s_5ms. Parts that are zero are left out.
     /// </summary>
     public static string SimotionTimeToString(uint ms)
     {
-        uint remaining = ms;
-        uint d = remaining / 86_400_000; remaining %= 86_400_000;
-        uint h = remaining / 3_600_000;  remaining %= 3_600_000;
-        uint m = remaining / 60_000;     remaining %= 60_000;
-        uint s = remaining / 1_000;      remaining %= 1_000;
-        uint msec = remaining;
-
         var parts = new List<string>(5);
-        if (d > 0)   parts.Add($"{d}d");
-        if (h > 0)   parts.Add($"{h}h");
-        if (m > 0)   parts.Add($"{m}m");
-        if (s > 0)   parts.Add($"{s}s");
-        parts.Add($"{msec}ms");
-        return string.Join(" ", parts);
+        void Add(uint value, string unit) { if (value > 0) parts.Add(value + unit); }
+
+        Add(ms / 86_400_000, "d");
+        Add(ms / 3_600_000 % 24, "h");
+        Add(ms / 60_000 % 60, "m");
+        Add(ms / 1_000 % 60, "s");
+        Add(ms % 1_000, "ms");
+        return "T#" + (parts.Count > 0 ? string.Join("_", parts) : "0ms");
     }
 }

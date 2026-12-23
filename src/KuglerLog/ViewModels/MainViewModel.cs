@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -299,11 +300,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Decoder ───────────────────────────────────────────────────────────────
 
+    /// <summary>Decoder script that is loaded if no other one is given, as in the Delphi version.</summary>
+    public static string DefaultDecoderPath => Path.Combine(AppContext.BaseDirectory, "Decoder.kld");
+
+    /// <summary>Loads a decoder script. Problems are reported as an error entry in the list.</summary>
     public async Task<bool> LoadAndCompileDecoderAsync(string path)
     {
         DecoderPath = path;
-        string script = await DecoderScriptService.LoadScriptAsync(path);
-        return await _decoder.CompileAsync(script);
+        string error;
+        try
+        {
+            string script = await DecoderScriptService.LoadScriptAsync(path);
+            if (await _decoder.CompileAsync(script)) return true;
+            error = _decoder.LastCompileError;
+        }
+        catch (FileNotFoundException) { error = "Datei nicht gefunden"; }
+        catch (DirectoryNotFoundException) { error = "Datei nicht gefunden"; }
+        catch (Exception ex) { error = ex.Message; }
+
+        string firstLine = error.Split('\n')[0].TrimEnd();
+        AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, $"Decoder {path}: {firstLine}",
+                                 error.Contains('\n') ? error : "", 0,
+                                 EntryType.App | EntryType.Error, ShowDate));
+        return false;
     }
 
     public string DecoderLastError => _decoder.LastCompileError;
@@ -371,8 +390,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (args.Port.HasValue)                      Port              = args.Port.Value;
         if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
         if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
-        if (!string.IsNullOrEmpty(args.DecoderPath)) _ = LoadAndCompileDecoderAsync(args.DecoderPath);
-        if (args.AutoConnect)                        _ = ToggleConnectAsync();
+        _ = StartAsync(args);
+    }
+
+    private async Task StartAsync(AppArgs args)
+    {
+        // The decoder comes first, so the first messages after connecting are decoded already
+        if (!string.IsNullOrEmpty(args.DecoderPath))  await LoadAndCompileDecoderAsync(args.DecoderPath);
+        else if (File.Exists(DefaultDecoderPath))     await LoadAndCompileDecoderAsync(DefaultDecoderPath);
+
+        if (args.AutoConnect && !IsConnectionRequested) await ToggleConnectAsync();
     }
 
     // ── IDisposable ───────────────────────────────────────────────────────────
