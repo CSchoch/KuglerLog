@@ -100,7 +100,7 @@
                                     Width="280"/>
                     <GridViewColumn Header="Typ"
                                     DisplayMemberBinding="{Binding EntryTypeLabel}"
-                                    Width="Auto"/>
+                                    Width="110"/>
                 </GridView>
             </ListView.View>
 
