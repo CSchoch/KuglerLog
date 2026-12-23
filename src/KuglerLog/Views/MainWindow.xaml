@@ -86,6 +86,7 @@
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Extended"
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
+                  IsKeyboardFocusWithinChanged="LvLog_IsKeyboardFocusWithinChanged"
                   IsTextSearchEnabled="False"
                   PreviewTextInput="LvLog_PreviewTextInput"
                   PreviewKeyDown="LvLog_PreviewKeyDown"

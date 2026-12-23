@@ -66,10 +66,21 @@ public partial class MainWindow : Window
 
     // ── Follow new entries ────────────────────────────────────────────────────
 
-    // On while the list is scrolled to its end. Scrolling up turns it off to read older
-    // entries, scrolling back to the end turns it on again.
-    private bool _followNewest = true;
+    // As in the Delphi version, the list stays where it is while it has the keyboard focus, which
+    // it gets when an entry is clicked. It follows again when another control or window gets the
+    // focus. Scrolling up without a click (mouse wheel) stops it too, until the end is reached.
+    private bool _scrolledUp;
     private bool _scrollPending;
+
+    // The menu takes the focus while it is open, but still belongs to the list
+    private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || lvLog.ContextMenu.IsOpen;
+
+    private bool FollowsNewest => !_scrolledUp && !ListHasFocus;
+
+    private void LvLog_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!ListHasFocus) _scrolledUp = false; // the next new entry scrolls to the end
+    }
 
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
@@ -80,18 +91,18 @@ public partial class MainWindow : Window
         }
         bool scrolledByUser = e.ExtentHeightChange == 0 || (e.ExtentHeightChange > 0 && e.VerticalChange < 0);
         if (scrolledByUser && e.VerticalChange != 0)
-            _followNewest = e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 1;
+            _scrolledUp = e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 1;
     }
 
     /// <summary>Scrolls once after all pending changes, not for every single entry.</summary>
     private void ScrollToNewest()
     {
-        if (!_followNewest || _scrollPending) return;
+        if (!FollowsNewest || _scrollPending) return;
         _scrollPending = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _scrollPending = false;
-            if (_followNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
+            if (FollowsNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
         });
     }
 
@@ -135,8 +146,6 @@ public partial class MainWindow : Window
         lvLog.UpdateLayout(); // the bar takes its space from the list
         lvLog.ScrollIntoView(lvLog.SelectedItem);
         lvLog.UpdateLayout();
-        // New entries must not push the found one out of view, also if it is on the last page
-        _followNewest = index == _vm.FilteredEntries.Count - 1;
         // Arrow keys continue from the entry that was found
         (lvLog.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem)?.Focus();
     }
