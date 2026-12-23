@@ -18,7 +18,7 @@ namespace KuglerLog.Services;
 ///   01 → 6 hdr + 85 payload + 1 ETX = 92 bytes total
 ///   02 → 6 hdr + 90 payload + 1 ETX = 97 bytes total
 ///   03 → 6 hdr + 1449 payload + 1 ETX = 1456 bytes total
-///   04 → 6 hdr + 87 payload + 1 ETX = 94 bytes total (Type01 + 2 spare bytes)
+///   04 → Type01 + CRLF = 94 bytes total (Adept; ETX before or after the CRLF)
 /// </summary>
 public sealed class TcpDebugConnection : IDisposable
 {
@@ -40,6 +40,10 @@ public sealed class TcpDebugConnection : IDisposable
     private NetworkStream? _stream;
     private CancellationTokenSource? _cts;
     private Task? _connectionTask;
+
+    // Last telegram handled. The PLC resends it unchanged when an ACK got lost, possibly after
+    // a reconnect, so this is kept across connections.
+    private byte[]? _lastTelegram;
 
     private bool _showDate;
     // Prevents raising ConnectionStatusChanged(false) more than once when already disconnected
@@ -218,7 +222,10 @@ public sealed class TcpDebugConnection : IDisposable
             var payload = new byte[payloadSize + 1]; // +1 for ETX
             await ReadExactAsync(payload, 0, payload.Length, token);
 
-            if (payload[payloadSize] != ETX)
+            // Adept appends CRLF to the finished telegram, which puts the ETX in front of it
+            bool etxFound = payload[payloadSize] == ETX
+                            || (telegramType == 4 && payload[payloadSize - 2] == ETX);
+            if (!etxFound)
             {
                 // Frame boundary is lost — do not process or ACK, re-sync on next STX
                 StatusMessage?.Invoke(this, "Protokollfehler: ETX erwartet — Synchronisierung");
@@ -226,8 +233,18 @@ public sealed class TcpDebugConnection : IDisposable
             }
 
             // ── Step 4: parse, raise, ACK ──────────────────────────────
-            var entry = await ParseTelegramAsync(telegramType, payload);
-            EntryReceived?.Invoke(this, entry);
+            // A resent telegram is only ACKed again. The whole telegram is compared, not just
+            // the sequence number, because the PLC restarts its numbering on every connection.
+            // Sequence number 0 means the sender does not number its telegrams.
+            byte[] telegram = [.. headerBuf, .. payload];
+            bool isResend = seq != 0 && _lastTelegram is not null
+                            && telegram.AsSpan().SequenceEqual(_lastTelegram);
+            if (!isResend)
+            {
+                var entry = await ParseTelegramAsync(telegramType, payload);
+                EntryReceived?.Invoke(this, entry);
+                _lastTelegram = telegram;
+            }
 
             await SendAckAsync(seq, telegramType, token);
         }
@@ -269,10 +286,10 @@ public sealed class TcpDebugConnection : IDisposable
         }
     }
 
-    /// <summary>Type 01: 4-byte time + sep + 80-byte text</summary>
+    /// <summary>Type 01: 4-byte time (big-endian, unlike types 02/03) + sep + 80-byte text</summary>
     private LogEntry ParseType01(byte[] p)
     {
-        int timeMs  = ByteHelper.ReadInt32LE(p, 0);
+        int timeMs  = ByteHelper.ReadInt32BE(p, 0);
         string text = ByteHelper.ReadString(p, 5, 80);
         var devTime = DateTime.Today.AddMilliseconds(timeMs);
         return LogEntry.Create(DateTime.Now, devTime, text, "", 1, EntryType.App, _showDate);
@@ -318,7 +335,7 @@ public sealed class TcpDebugConnection : IDisposable
     /// <summary>Type 04: same as Type01 + 2 spare bytes (Adept format)</summary>
     private LogEntry ParseType04(byte[] p)
     {
-        int timeMs  = ByteHelper.ReadInt32LE(p, 0);
+        int timeMs  = ByteHelper.ReadInt32BE(p, 0);
         string text = ByteHelper.ReadString(p, 5, 80);
         var devTime = DateTime.Today.AddMilliseconds(timeMs);
         return LogEntry.Create(DateTime.Now, devTime, text, "", 4, EntryType.App, _showDate);
@@ -330,8 +347,8 @@ public sealed class TcpDebugConnection : IDisposable
     {
         if (_stream is null) return;
 
-        // ACK type: 11 → type01, 12 → type02, 13 → type03+04
-        string ackType  = telegramType == 1 ? "11" : telegramType == 2 ? "12" : "13";
+        // ACK type: 11 → type01+04, 12 → type02, 13 → type03
+        string ackType  = telegramType == 2 ? "12" : telegramType == 3 ? "13" : "11";
         byte[] ackBytes = Encoding.ASCII.GetBytes(ackType);
 
         var ack = new byte[HEADER_SIZE + 1];

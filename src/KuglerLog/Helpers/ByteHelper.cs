@@ -4,7 +4,7 @@ namespace KuglerLog.Helpers;
 
 /// <summary>
 /// Byte array helpers replacing Indy's BytesToLongInt / BytesToShort / BytesToString.
-/// All multi-byte values are little-endian as per the PLC protocol.
+/// Multi-byte values are little-endian, except the time in telegram types 01 and 04.
 /// </summary>
 public static class ByteHelper
 {
@@ -12,6 +12,9 @@ public static class ByteHelper
 
     public static int ReadInt32LE(byte[] buf, int offset) =>
         buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24);
+
+    public static int ReadInt32BE(byte[] buf, int offset) =>
+        (buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3];
 
     public static short ReadInt16LE(byte[] buf, int offset) =>
         (short)(buf[offset] | (buf[offset + 1] << 8));
@@ -61,7 +64,7 @@ public static class ByteHelper
     {
         // Find null terminator within the fixed-length field
         int end = offset;
-        int limit = offset + length;
+        int limit = Math.Min(offset + length, buf.Length);
         while (end < limit && buf[end] != 0) end++;
 
         return Windows1252.GetString(buf, offset, end - offset);
@@ -91,14 +94,14 @@ public static class ByteHelper
     public static double GetLReal(byte[] data, int index) => ReadDoubleLE(data, index);
 
     /// <summary>
-    /// Siemens DATE_AND_TIME: 4-byte date (days since 1992-01-01) + 4-byte time (ms since midnight).
+    /// Siemens DATE_AND_TIME: 4-byte time (ms since midnight) + 4-byte date (days since 1991-12-31).
     /// Epoch: 1991-12-31 (Delphi: Dec 31, 1991).
     /// </summary>
     public static DateTime GetDateTime(byte[] data, int index)
     {
         var epoch = new DateTime(1991, 12, 31);
-        int days = ReadInt32LE(data, index);
-        int ms   = ReadInt32LE(data, index + 4);
+        int ms   = ReadInt32LE(data, index);
+        int days = ReadInt32LE(data, index + 4);
         return epoch.AddDays(days).AddMilliseconds(ms);
     }
 
@@ -117,9 +120,12 @@ public static class ByteHelper
         return DateTime.Today.AddMilliseconds(ms);
     }
 
-    /// <summary>Fixed-length string from PLC data</summary>
+    /// <summary>
+    /// SIMOTION STRING: 2 length bytes, which are skipped, followed by the text.
+    /// <paramref name="index"/> is the start of the variable, i.e. of the length bytes.
+    /// </summary>
     public static string GetString(byte[] data, int index, int length) =>
-        ReadString(data, index, length);
+        ReadString(data, index + 2, length).Trim();
 
     /// <summary>
     /// Converts Simotion TIME value (unsigned 32-bit milliseconds) to human-readable string.
