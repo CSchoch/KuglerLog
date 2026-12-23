@@ -49,7 +49,12 @@
 
                 <CheckBox Content="Datum"
                           IsChecked="{Binding ShowDate}"
-                          VerticalAlignment="Center" Margin="4,0"/>
+                          VerticalAlignment="Center" Margin="4,0">
+                    <!-- An explicit style stops the ToolBar from drawing the box as a flat button -->
+                    <CheckBox.Style>
+                        <Style TargetType="CheckBox"/>
+                    </CheckBox.Style>
+                </CheckBox>
 
                 <Separator/>
 

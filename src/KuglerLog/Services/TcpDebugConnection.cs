@@ -102,7 +102,7 @@ public sealed class TcpDebugConnection : IDisposable
             {
                 string prefix = _reportedConnected ? "Verbindung getrennt" : "Verbindungsfehler";
                 RaiseConnectionStatus(false);
-                StatusMessage?.Invoke(this, $"{prefix}: {ex.Message} – neuer Versuch…");
+                StatusMessage?.Invoke(this, $"{prefix}: {DescribeError(ex)} – neuer Versuch…");
             }
             catch (Exception) { /* shutdown requested via token */ }
             finally
@@ -113,6 +113,38 @@ public sealed class TcpDebugConnection : IDisposable
             try { await Task.Delay(ReconnectDelay, token); }
             catch (OperationCanceledException) { /* shutdown requested via token */ }
         }
+    }
+
+    /// <summary>
+    /// German text for a connection error. Messages from .NET and Windows come in English or in
+    /// the system language, so socket errors are described by their error code instead.
+    /// </summary>
+    private static string DescribeError(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException socketError)
+                return socketError.SocketErrorCode switch
+                {
+                    SocketError.ConnectionRefused  => "Verbindung abgelehnt",
+                    SocketError.ConnectionReset or
+                    SocketError.ConnectionAborted  => "Verbindung unterbrochen",
+                    SocketError.TimedOut           => "Zeitüberschreitung",
+                    SocketError.HostUnreachable or
+                    SocketError.HostDown           => "Gerät nicht erreichbar",
+                    SocketError.NetworkUnreachable or
+                    SocketError.NetworkDown        => "Netzwerk nicht erreichbar",
+                    SocketError.HostNotFound or
+                    SocketError.TryAgain or
+                    SocketError.NoData             => "Adresse nicht gefunden",
+                    SocketError.AddressNotAvailable => "Ungültige Adresse",
+                    SocketError.AccessDenied       => "Zugriff verweigert",
+                    var code                       => $"Netzwerkfehler {(int)code}"
+                };
+            if (e is ArgumentException)
+                return "Ungültige IP-Adresse oder ungültiger Port";
+        }
+        return ex.Message; // our own messages, already German
     }
 
     private async Task OpenAsync(string ip, int port, CancellationToken token)
