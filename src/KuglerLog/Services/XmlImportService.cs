@@ -95,10 +95,11 @@ public static class XmlImportService
                 case ParseState.InByteArray:
                     if (name == "Item" && !string.IsNullOrEmpty(elIdx))
                     {
-                        int idx = int.Parse(elIdx);
                         string val = (string?)el.Attribute("value") ?? "0";
+                        if (!int.TryParse(elIdx, out int idx) || !byte.TryParse(val, out byte b))
+                            throw new FormatException($"Ungültiges Datenbyte \"{val}\" an Position {elIdx}");
                         if (idx >= 0 && idx < DATA_SIZE && current is not null)
-                            current.BinaryData[idx] = byte.Parse(val);
+                            current.BinaryData[idx] = b;
                     }
                     else if (name == "Struct" && !string.IsNullOrEmpty(elIdx))
                     {
@@ -168,19 +169,19 @@ public static class XmlImportService
                                         @"hh\:mm\:ss\.fff", @"hh\:mm\:ss"],
                                    CultureInfo.InvariantCulture, out var ts))
             return ts;
-        return TimeSpan.Zero;
+        throw new FormatException($"Ungültige Uhrzeit \"{value}\"");
     }
 
     private static DateTime ParseDate(string value)
     {
-        // Format: "D#yyyy-MM-dd"
+        // Format: "D#yyyy-MM-dd", also without leading zeros
         string s = value.StartsWith("D#", StringComparison.OrdinalIgnoreCase)
             ? value[2..] : value;
 
-        if (DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+        if (DateTime.TryParseExact(s, "yyyy-M-d", CultureInfo.InvariantCulture,
                                    DateTimeStyles.None, out var d))
             return d;
-        return DateTime.Today;
+        throw new FormatException($"Ungültiges Datum \"{value}\"");
     }
 
     private static async Task<LogEntry> BuildEntryAsync(
@@ -199,7 +200,7 @@ public static class XmlImportService
         public int      DataType     { get; set; }
         public uint     DataSize     { get; set; }
         public TimeSpan TimeOfDay    { get; set; }
-        public DateTime Date         { get; set; } = DateTime.Today;
+        public DateTime Date         { get; set; } // stays empty if the record has none
         public string   Description  { get; set; } = "";
         public int      BinaryDataType { get; set; }
         public byte[]   BinaryData   { get; } = new byte[DATA_SIZE];
