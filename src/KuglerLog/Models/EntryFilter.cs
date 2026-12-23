@@ -23,15 +23,16 @@ public sealed record EntryFilter(
 
         if (string.IsNullOrEmpty(Search)) return true;
 
+        // Times are searched with their full date, also while the list shows only the time
         return Scope switch
         {
-            SearchScope.Added => e.AddedFormatted.Contains(Search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Time  => e.DeviceTimeFormatted.Contains(Search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Text  => e.Text.Contains(Search, StringComparison.OrdinalIgnoreCase),
-            SearchScope.Type  => e.EntryTypeLabel.Contains(Search, StringComparison.OrdinalIgnoreCase),
-            _ => e.AddedFormatted.Contains(Search, StringComparison.OrdinalIgnoreCase)
-                 || e.Text.Contains(Search, StringComparison.OrdinalIgnoreCase)
-                 || e.EntryTypeLabel.Contains(Search, StringComparison.OrdinalIgnoreCase)
+            SearchScope.Added => Found(e.AddedFull),
+            SearchScope.Time  => Found(e.DeviceTimeFull),
+            SearchScope.Text  => Found(e.Text),
+            SearchScope.Type  => Found(e.EntryTypeLabel),
+            _ => Found(e.Text) || Found(e.EntryTypeLabel) || Found(e.AddedFull) || Found(e.DeviceTimeFull)
         };
     }
+
+    private bool Found(string text) => text.Contains(Search, StringComparison.OrdinalIgnoreCase);
 }

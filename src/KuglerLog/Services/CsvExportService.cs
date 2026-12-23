@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Text;
 using KuglerLog.Models;
@@ -210,12 +209,8 @@ public sealed class CsvExportService : IDisposable
 
     private static string FormatLine(LogEntry entry)
     {
-        var c = CultureInfo.InvariantCulture;
         var line = new StringBuilder();
-        line.Append(entry.Added.ToString("dd.MM.yyyy HH:mm:ss:fff", c)).Append(';');
-        if (entry.DeviceTime != DateTime.MinValue)
-            line.Append(entry.DeviceTime.ToString(
-                LogEntry.HasDeviceDate(entry.TelegramType) ? "dd.MM.yyyy HH:mm:ss:fff" : "HH:mm:ss:fff", c));
+        line.Append(entry.AddedFull).Append(';').Append(entry.DeviceTimeFull);
         line.Append(';').Append(EscapeCsvField(entry.Text.ReplaceLineEndings(" ")));
 
         string data = entry.Data.ReplaceLineEndings("\n").TrimEnd('\n');

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace KuglerLog.Models;
 
 /// <summary>
@@ -71,16 +73,25 @@ public sealed class LogEntry
         return sb.ToString();
     }
 
+    /// <summary>Time of arrival with date, whatever the "Datum" option says.</summary>
+    public string AddedFull => FormatAdded(Added, showDate: true);
+
+    /// <summary>Device time, with a date if the telegram has one, whatever the "Datum" option says.</summary>
+    public string DeviceTimeFull => FormatDeviceTime(DeviceTime, HasDeviceDate(TelegramType));
+
     public static string FormatAdded(DateTime dt, bool showDate) =>
-        showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss.fff") : dt.ToString("HH:mm:ss.fff");
+        Format(dt, showDate);
 
     /// <summary>Telegram types 01 and 04 contain only a time of day, no date.</summary>
     public static bool HasDeviceDate(int telegramType) => telegramType is 2 or 3;
 
     // DateTime.MinValue = no device time (entry was not created from a parsed telegram)
     public static string FormatDeviceTime(DateTime dt, bool showDate) =>
-        dt == DateTime.MinValue ? "" :
-        showDate ? dt.ToString("dd.MM.yyyy HH:mm:ss.fff") : dt.ToString("HH:mm:ss.fff");
+        dt == DateTime.MinValue ? "" : Format(dt, showDate);
+
+    // Milliseconds after a colon as in the Delphi version, in the list and in the log file
+    private static string Format(DateTime dt, bool showDate) =>
+        dt.ToString(showDate ? "dd.MM.yyyy HH:mm:ss:fff" : "HH:mm:ss:fff", CultureInfo.InvariantCulture);
 
     private static string BuildTypeLabel(EntryType type)
     {
