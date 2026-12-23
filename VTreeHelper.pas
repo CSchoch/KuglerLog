@@ -17,7 +17,6 @@ type
     s_Text : string;
     s_Data : string;
     i_Telegrammtyp : integer;
-    b_Visible : Boolean;
     EntryType : TEntryTypeSet;
     s_Added_Fmt : string;    // pre-formatted dt_Added for filter hot-path
     s_DateTime_Fmt : string; // pre-formatted dt_Date_Time for filter hot-path

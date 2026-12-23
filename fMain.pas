@@ -111,9 +111,17 @@ type
     USBDetection : TComponentUSB;
     DriveToExport : string;
     iFileCount : Integer;
+    // Filter settings, read once per filter run by PrepareFilter
+    FHiddenTypes : TEntryTypeSet;
+    FSearchActive : Boolean;
+    FSearchScope : Integer;
+    FSearchUpper : string;
+    FTypeMatches : array[System.Byte] of Boolean; // search result for the type column, index = Byte(EntryType)
     function EntryTypesToString(AEntryType : TEntryTypeSet) : string;
-    procedure SearchCallback(Sender : TBaseVirtualTree; Node : PVirtualNode; Data : Pointer; var Abort : Boolean);
-    procedure CheckNodeVisibility(Node : PVirtualNode);
+    procedure PrepareFilter;
+    procedure FilterNode(Node : PVirtualNode);
+    procedure FilterCallback(Sender : TBaseVirtualTree; Node : PVirtualNode; Data : Pointer; var Abort : Boolean);
+    procedure FilterAllNodes;
     procedure LoadFromExport;
   public
     { Public-Deklarationen }
@@ -126,12 +134,48 @@ implementation
 
 {$R *.dfm}
 
+var
+  UpperTable : array[System.Word] of Char; // upper case of every character, filled in initialization
+
+// Same result as AnsiContainsText, but without creating upper case copies of both strings.
+// AUpperSub must already be upper case.
+function ContainsUpper(const AText, AUpperSub : string) : Boolean;
+var
+  pText, pSub : PChar;
+  cFirst : Char;
+  i, j, iSubLen : Integer;
+begin
+  Result := false;
+  iSubLen := Length(AUpperSub);
+  if (iSubLen = 0) or (Length(AText) < iSubLen) then
+  begin
+    Exit;
+  end;
+  pText := PChar(AText);
+  pSub := PChar(AUpperSub);
+  cFirst := pSub[0];
+  for i := 0 to Length(AText) - iSubLen do
+  begin
+    if UpperTable[System.Word(pText[i])] = cFirst then
+    begin
+      j := 1;
+      while (j < iSubLen) and (UpperTable[System.Word(pText[i + j])] = pSub[j]) do
+      begin
+        Inc(j);
+      end;
+      if j = iSubLen then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
 procedure TMainForm.ApplicationEvents1Exception(Sender : TObject; E : Exception);
 var
   Data : TTreeData;
   Node : PVirtualNode;
-  Dummy : Boolean;
-  i : Integer;
 begin
   Data.dt_Added := Now;
   Data.dt_Date_Time := 0;
@@ -144,12 +188,8 @@ begin
   Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
   Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
-  CheckNodeVisibility(Node);
-  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
-  begin
-    i := cSearch.Items.IndexOf(cSearch.Text);
-    SearchCallback(vstMain, Node, @i, Dummy);
-  end;
+  PrepareFilter;
+  FilterNode(Node);
   if E is EIdException then
   begin
     if DebugCom <> nil then
@@ -333,8 +373,6 @@ procedure TMainForm.DebugComStatus(const AStatus : TIdStatus; const AStatusText 
 var
   Data : TTreeData;
   Node : PVirtualNode;
-  Dummy : Boolean;
-  i : Integer;
 begin
   Data.dt_Added := Now;
   Data.dt_Date_Time := 0;
@@ -350,12 +388,8 @@ begin
   Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
   Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
-  CheckNodeVisibility(Node);
-  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
-  begin
-    i := cSearch.Items.IndexOf(cSearch.Text);
-    SearchCallback(vstMain, Node, @i, Dummy);
-  end;
+  PrepareFilter;
+  FilterNode(Node);
 end;
 
 procedure TMainForm.DebugComText(dt_Time : TDateTime; s_Text : string; i_Telegrammtyp : Integer; i_Datatyp : Integer;
@@ -363,7 +397,6 @@ procedure TMainForm.DebugComText(dt_Time : TDateTime; s_Text : string; i_Telegra
 var
   Data : TTreeData;
   Node : PVirtualNode;
-  Dummy : Boolean;
   i : Integer;
 begin
   Data.dt_Added := Now;
@@ -385,12 +418,8 @@ begin
     Data.s_DateTime_Fmt := '';
   end;
   Node := VSTHAdd(vstMain, Data, false);
-  CheckNodeVisibility(Node);
-  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
-  begin
-    i := cSearch.Items.IndexOf(cSearch.Text);
-    SearchCallback(vstMain, Node, @i, Dummy);
-  end;
+  PrepareFilter;
+  FilterNode(Node);
 {$IFDEF DEBUG}
   OutputDebugString(PChar(Data.s_Data));
 {$ENDIF}
@@ -409,12 +438,8 @@ begin
   Data.s_Added_Fmt := FormatDateTime('dd.mm.yyyy hh:nn:ss:zzz', Data.dt_Added);
   Data.s_DateTime_Fmt := '';
   Node := VSTHAdd(vstMain, Data, false);
-  CheckNodeVisibility(Node);
-  if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
-  begin
-    i := cSearch.Items.IndexOf(cSearch.Text);
-    SearchCallback(vstMain, Node, @i, Dummy);
-  end;
+  PrepareFilter;
+  FilterNode(Node);
 {$IFDEF DEBUG}
   OutputDebugString(PChar(Data.s_Text));
 {$ENDIF}
@@ -464,43 +489,91 @@ begin
   Result := Copy(Result, 0, Length(Result) - 2);
 end;
 
-procedure TMainForm.SearchCallback(Sender : TBaseVirtualTree; Node : PVirtualNode; Data : Pointer; var Abort : Boolean);
+// Reads the controls once, so that filtering a node needs no window messages
+procedure TMainForm.PrepareFilter;
+var
+  sSearch : string;
+  i : Integer;
+begin
+  FHiddenTypes := [];
+  if not meController.Checked then
+  begin
+    Include(FHiddenTypes, Controller);
+  end;
+  if not meBinary.Checked then
+  begin
+    Include(FHiddenTypes, Binary);
+  end;
+  if not meApp.Checked then
+  begin
+    Include(FHiddenTypes, App);
+  end;
+  if not meError.Checked then
+  begin
+    Include(FHiddenTypes, Error);
+  end;
+
+  sSearch := eSearch.Text;
+  FSearchActive := (sSearch <> '') and (sSearch <> 'Suchen...');
+  if FSearchActive then
+  begin
+    FSearchScope := cSearch.Items.IndexOf(cSearch.Text);
+    sSearch := AnsiUpperCase(sSearch);
+    if sSearch <> FSearchUpper then
+    begin
+      FSearchUpper := sSearch;
+      for i := 0 to 15 do // all combinations of the four entry types
+      begin
+        FTypeMatches[i] := ContainsUpper(EntryTypesToString(TEntryTypeSet(System.Byte(i))), FSearchUpper);
+      end;
+    end;
+  end;
+end;
+
+// PrepareFilter must have been called before
+procedure TMainForm.FilterNode(Node : PVirtualNode);
 var
   NodeData : PTreeData;
   Visible : Boolean;
-
-  function SearchAll : Boolean;
-  begin
-    try
-      Result := AnsiContainsText(NodeData.s_Added_Fmt, eSearch.Text) or
-        AnsiContainsText(NodeData.s_Text, eSearch.Text) or AnsiContainsText(EntryTypesToString(NodeData.EntryType),
-        eSearch.Text);
-      if (NodeData.i_Telegrammtyp >= 1) and (NodeData.s_DateTime_Fmt <> '') then
-        Result := Result or AnsiContainsText(NodeData.s_DateTime_Fmt, eSearch.Text);
-    except
-      Result := false;
-    end;
-  end;
-
 begin
-  NodeData := Sender.GetNodeData(Node);
-  Visible := false;
-  if eSearch.Text <> 'Suchen...' then
+  NodeData := vstMain.GetNodeData(Node);
+  Visible := NodeData.EntryType * FHiddenTypes = [];
+  // Entries of a hidden type (by default all binary ones) don't need the text search
+  if Visible and FSearchActive then
   begin
-    case Integer(Data^) of
+    case FSearchScope of
       0 :
-        Visible := SearchAll;
+        Visible := FTypeMatches[System.Byte(NodeData.EntryType)] or ContainsUpper(NodeData.s_Added_Fmt, FSearchUpper) or
+          ContainsUpper(NodeData.s_DateTime_Fmt, FSearchUpper) or ContainsUpper(NodeData.s_Text, FSearchUpper);
       1 :
-        Visible := AnsiContainsText(NodeData.s_Added_Fmt, eSearch.Text);
+        Visible := ContainsUpper(NodeData.s_Added_Fmt, FSearchUpper);
       2 :
-        Visible := (NodeData.s_DateTime_Fmt <> '') and AnsiContainsText(NodeData.s_DateTime_Fmt, eSearch.Text);
+        Visible := ContainsUpper(NodeData.s_DateTime_Fmt, FSearchUpper);
       3 :
-        Visible := AnsiContainsText(NodeData.s_Text, eSearch.Text);
+        Visible := ContainsUpper(NodeData.s_Text, FSearchUpper);
       4 :
-        Visible := AnsiContainsText(EntryTypesToString(NodeData.EntryType), eSearch.Text);
+        Visible := FTypeMatches[System.Byte(NodeData.EntryType)];
+    else
+      Visible := false;
     end;
   end;
-  Sender.IsVisible[Node] := (Visible or (eSearch.Text = 'Suchen...')) and NodeData.b_Visible;
+  vstMain.IsVisible[Node] := Visible;
+end;
+
+procedure TMainForm.FilterCallback(Sender : TBaseVirtualTree; Node : PVirtualNode; Data : Pointer; var Abort : Boolean);
+begin
+  FilterNode(Node);
+end;
+
+procedure TMainForm.FilterAllNodes;
+begin
+  PrepareFilter;
+  vstMain.BeginUpdate;
+  try
+    vstMain.IterateSubtree(nil, FilterCallback, nil);
+  finally
+    vstMain.EndUpdate;
+  end;
 end;
 
 procedure TMainForm.tConnectTimer(Sender : TObject);
@@ -510,43 +583,12 @@ begin
 end;
 
 procedure TMainForm.tSearchDelayTimer(Sender : TObject);
-var
-  i : Integer;
 begin
-  i := cSearch.Items.IndexOf(cSearch.Text);
-  with eSearch do
-  begin
-    if (Text <> '') or ((Text = 'Suchen...') and (Tag <> 0)) then
-    begin
-      if Text = 'Suchen...' then
-      begin
-        Tag := 0;
-      end
-      else
-      begin
-        Tag := 1;
-      end;
-      vstMain.BeginUpdate;
-      try
-        vstMain.IterateSubtree(nil, SearchCallback, @i);
-      finally
-        vstMain.EndUpdate;
-      end;
-    end;
-  end;
   tSearchDelay.Enabled := false;
-end;
-
-procedure TMainForm.CheckNodeVisibility(Node : PVirtualNode);
-var
-  Data : PTreeData;
-begin
-  Data := vstMain.GetNodeData(Node);
-  Data.b_Visible := ((Controller in Data.EntryType) and meController.Checked or not (Controller in Data.EntryType)) and
-    ((Binary in Data.EntryType) and meBinary.Checked or not (Binary in Data.EntryType)) and
-    ((App in Data.EntryType) and meApp.Checked or not (App in Data.EntryType)) and
-    ((Error in Data.EntryType) and meError.Checked or not (Error in Data.EntryType));
-  vstMain.IsVisible[Node] := Data.b_Visible;
+  if eSearch.Text <> '' then
+  begin
+    FilterAllNodes;
+  end;
 end;
 
 procedure TMainForm.eSearchChange(Sender : TObject);
@@ -558,7 +600,7 @@ begin
   // begin
   // if (Text <> '') and (Text <> 'Suchen...') then
   // begin
-  // vstMain.IterateSubtree(nil, SearchCallback, @i);
+  // FilterAllNodes;
   // end;
   // end;
   tSearchDelay.Enabled := false;
@@ -711,27 +753,9 @@ begin
 end;
 
 procedure TMainForm.meVSTClick(Sender : TObject);
-var
-  Node : PVirtualNode;
-  i : Integer;
 begin
   (Sender as TMenuItem).Checked := not (Sender as TMenuItem).Checked;
-  vstMain.BeginUpdate;
-  try
-    Node := vstMain.GetFirst();
-    while Node <> nil do
-    begin
-      CheckNodeVisibility(Node);
-      Node := vstMain.GetNext(Node);
-    end;
-    if (eSearch.Text <> '') and (eSearch.Text <> 'Suchen...') then
-    begin
-      i := cSearch.Items.IndexOf(cSearch.Text);
-      vstMain.IterateSubtree(nil, SearchCallback, @i);
-    end;
-  finally
-    vstMain.EndUpdate;
-  end;
+  FilterAllNodes;
 end;
 
 procedure TMainForm.OnUSBArrival(Sender : TObject; Drive : string);
@@ -784,6 +808,8 @@ begin
   Data^.dt_Date_Time := 0;
   Data^.s_Text := '';
   Data^.s_Data := '';
+  Data^.s_Added_Fmt := '';
+  Data^.s_DateTime_Fmt := '';
   Data^.i_Telegrammtyp := 0;
 end;
 
@@ -956,5 +982,19 @@ begin
     DataDisplay.SetText(Data.s_Data);
   end;
 end;
+
+procedure InitUpperTable;
+var
+  i : Integer;
+begin
+  for i := 0 to High(System.Word) do
+  begin
+    UpperTable[i] := Char(i);
+  end;
+  CharUpperBuff(@UpperTable[0], Length(UpperTable));
+end;
+
+initialization
+  InitUpperTable;
 
 end.

@@ -256,7 +256,7 @@ object MainForm: TMainForm
     Top = 208
   end
   object tSearchDelay: TTimer
-    Interval = 500
+    Interval = 250
     OnTimer = tSearchDelayTimer
     Left = 480
     Top = 248
