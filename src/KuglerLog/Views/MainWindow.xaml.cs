@@ -314,6 +314,21 @@ public partial class MainWindow : Window
 
     // ── Context menu handlers ─────────────────────────────────────────────────
 
+    private static readonly int[] ListRowChoices = [1_000, 5_000, 20_000, 50_000, 100_000, 500_000];
+
+    private void MiListRows_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        miListRows.Items.Clear();
+        // The current number may be another one, given by -RowCount
+        foreach (int rows in ListRowChoices.Append(_vm.ListRows).Distinct().Order())
+        {
+            var item = new MenuItem { Header = rows.ToString("N0", german), IsChecked = rows == _vm.ListRows };
+            item.Click += (_, _) => _vm.SetListRows(rows);
+            miListRows.Items.Add(item);
+        }
+    }
+
     private void MiDecoder_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new DecoderEditorWindow(_vm) { Owner = this };

@@ -24,7 +24,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
     private readonly List<LogEntry> _allEntries     = new();
     private readonly object         _allEntriesLock = new();
-    private int _maxEntries = 20_000;
+    private readonly AppSettings _settings = AppSettings.Load();
+
+    /// <summary>Number of rows that the list keeps, see SetListRows.</summary>
+    public int ListRows { get; private set; }
 
     /// <summary>
     /// True while the user reads older entries. Removing entries would then drop the selection and
@@ -93,14 +96,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // ── Scheduled operations ──────────────────────────────────────────────────
 
     private readonly System.Timers.Timer _memoryCheckTimer;
-    private readonly DispatcherTimer _autoSaveTimer;
+    private readonly DispatcherTimer _minuteTimer;
     private Task _usbCopy = Task.CompletedTask;
-    private DateTime _nextAutoSave = NextAutoSave(DateTime.Now);
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
     public MainViewModel()
     {
+        ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
+
         // Search debounce (500ms)
         _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _searchDebounceTimer.Tick += (_, _) => { _searchDebounceTimer.Stop(); _ = ApplyFilterAsync(); };
@@ -120,10 +124,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _memoryCheckTimer.AutoReset = true;
         _memoryCheckTimer.Start();
 
-        // Auto-save check every minute, triggers at 02:00
-        _autoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        _autoSaveTimer.Tick += OnAutoSaveCheck;
-        _autoSaveTimer.Start();
+        _minuteTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _minuteTimer.Tick += OnMinuteCheck;
+        _minuteTimer.Start();
     }
 
     // ── Property change hooks ─────────────────────────────────────────────────
@@ -272,11 +275,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
         {
             _allEntries.Add(entry);
-            if (_allEntries.Count > _maxEntries
-                && (_allEntries.Count > _maxEntries * InUseFactor || !IsListInUse()))
+            if (_allEntries.Count > ListRows
+                && (_allEntries.Count > ListRows * InUseFactor || !IsListInUse()))
             {
                 // Some more than needed, because the whole visible list is rebuilt each time
-                _allEntries.RemoveRange(0, _allEntries.Count - _maxEntries * 9 / 10);
+                _allEntries.RemoveRange(0, _allEntries.Count - ListRows * 9 / 10);
                 trimmed = true;
             }
         }
@@ -286,6 +289,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
             FilteredEntries.Add(entry);
 
         if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
+    }
+
+    /// <summary>Changes the number of rows that the list keeps and remembers it for the next start.</summary>
+    public void SetListRows(int rows)
+    {
+        ListRows = Math.Clamp(rows, AppSettings.MinListRows, AppSettings.MaxListRows);
+        _settings.ListRows = ListRows;
+        string error = _settings.Save();
+        if (error != "") AddMessage($"Einstellung konnte nicht gespeichert werden: {error}", isError: true);
+
+        if (_allEntries.Count <= ListRows) return;
+        lock (_allEntriesLock)
+            _allEntries.RemoveRange(0, _allEntries.Count - ListRows);
+        _ = ApplyFilterAsync();
     }
 
     /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>
@@ -441,21 +458,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Application.Current?.Dispatcher.InvokeAsync(ExportAndClear);
     }
 
-    private void OnAutoSaveCheck(object? sender, EventArgs e)
+    private void OnMinuteCheck(object? sender, EventArgs e)
     {
         RetrySave();
-
-        var now = DateTime.Now;
-        if (now < _nextAutoSave) return;
-        _nextAutoSave = NextAutoSave(now);
-        ExportAndClear();
-    }
-
-    /// <summary>The next 02:00 after the given time.</summary>
-    internal static DateTime NextAutoSave(DateTime now)
-    {
-        var today = now.Date.AddHours(2);
-        return now < today ? today : today.AddDays(1);
+        // The finished file of the last day goes to a USB stick that stays plugged in
+        if (_csv.StartNewDay() && UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
     }
 
     // ── Apply command-line settings ───────────────────────────────────────────
@@ -466,7 +473,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (args.Port.HasValue)                      Port              = args.Port.Value;
         if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
         if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
-        if (args.RowCount.HasValue)                  _maxEntries       = Math.Clamp(args.RowCount.Value, 1_000, 500_000);
+        if (args.RowCount.HasValue)                  ListRows          = Math.Clamp(args.RowCount.Value, AppSettings.MinListRows, AppSettings.MaxListRows);
         _ = StartAsync(args);
     }
 
@@ -484,7 +491,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _searchDebounceTimer.Stop();
-        _autoSaveTimer.Stop();
+        _minuteTimer.Stop();
         _tcp.Dispose();
         if (UsbDrive is { } drive)
         {
@@ -514,8 +521,8 @@ public sealed class AppArgs
         -AutoConnect Automatisches Verbinden nach dem Programmstart
         -Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel
         -Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript
-        -FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien
-        -RowCount gefolgt von einem Leerzeichen und der Anzahl der Zeilen in der Liste (Standard 20000)
+        -FileCount gefolgt von einem Leerzeichen und dem Speicherplatz für die Logdateien in Schritten von 500 MB (Standard 4)
+        -RowCount gefolgt von einem Leerzeichen und der Anzahl der Zeilen in der Liste (nur für diesen Start)
         """;
 
     public bool    ShowHelp    { get; set; }

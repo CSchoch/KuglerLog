@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using KuglerLog.Helpers;
@@ -13,7 +14,7 @@ namespace KuglerLog.Services;
 ///   # Art: Programm, Fehler        entry type, only if it is not just "Steuerung"
 ///   # Rohdaten Typ 7: 0000484103   type and bytes of a data message, without the zeros at the end
 /// Entry lines always start with a digit, so the two can't be confused.
-/// Rolling: rotate when file exceeds MaxFileSizeBytes. Keep MaxFileCount files.
+/// A new file starts every day, and when the file exceeds MaxFileSizeBytes.
 /// </summary>
 public sealed class CsvExportService
 {
@@ -29,9 +30,10 @@ public sealed class CsvExportService
     public string LogFilePath
     {
         get => _logFilePath;
-        set { lock (_lock) _logFilePath = value; }
+        set { lock (_lock) { _logFilePath = value; _pendingDay = null; } }
     }
 
+    /// <summary>Space for the log, as a number of full files of MaxFileSizeBytes.</summary>
     public int MaxFileCount
     {
         get => _maxFileCount;
@@ -145,42 +147,112 @@ public sealed class CsvExportService
 
     // ── Rotation ──────────────────────────────────────────────────────────────
 
+    // Day of the entries in a file that could not be renamed yet, because another program has it open
+    private DateTime? _pendingDay;
+
+    /// <summary>
+    /// Starts a new file if the current one is from another day. Called from time to time, so that
+    /// the file of the last day gets its final name even if no new entries arrive.
+    /// Returns true if a new day has started.
+    /// </summary>
+    public bool StartNewDay()
+    {
+        lock (_lock)
+        {
+            var file = new FileInfo(_logFilePath);
+            return file.Exists && file.Length > 0 && DayOf(file) != DateTime.Today && Rotate(file);
+        }
+    }
+
     private void RotateIfNeeded()
     {
-        var fi = new FileInfo(_logFilePath);
-        if (!fi.Exists || fi.Length < MaxFileSizeBytes) return;
+        var file = new FileInfo(_logFilePath);
+        if (!file.Exists || file.Length == 0) _pendingDay = null;
+        else if (file.Length >= MaxFileSizeBytes || DayOf(file) != DateTime.Today) Rotate(file);
+    }
 
-        if (_maxFileCount == 1)
+    private DateTime DayOf(FileInfo file) => _pendingDay ?? file.LastWriteTime.Date;
+
+    /// <summary>
+    /// Renames the current file to "Log_2026-12-24.txt", with "_2", "_3" … for more files of that
+    /// day. If that is not possible now, the file is continued and it is tried again later, because
+    /// recording is more important than the name.
+    /// </summary>
+    private bool Rotate(FileInfo file)
+    {
+        var day = DayOf(file);
+        int part = OlderFiles().Where(f => f.Day == day).Select(f => f.Part).DefaultIfEmpty(0).Max() + 1;
+        string name = $"{Path.GetFileNameWithoutExtension(file.Name)}_{day:yyyy-MM-dd}";
+        if (part > 1) name += $"_{part}";
+        try
         {
-            // Only one file is kept, so it starts again from empty
-            File.Delete(_logFilePath);
-            return;
+            File.Move(file.FullName, Path.Combine(file.DirectoryName!, name + file.Extension));
         }
-
-        // Shift: Log_3→Log_4, Log_2→Log_3, Log.txt→Log_2.txt
-        string dir  = Path.GetDirectoryName(_logFilePath)!;
-        string name = Path.GetFileNameWithoutExtension(_logFilePath);
-        string ext  = Path.GetExtension(_logFilePath);
-
-        // Delete oldest
-        string oldest = Path.Combine(dir, $"{name}_{_maxFileCount}{ext}");
-        if (File.Exists(oldest)) File.Delete(oldest);
-
-        // Shift remaining
-        for (int i = _maxFileCount - 1; i >= 1; i--)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            string src = i == 1
-                ? _logFilePath
-                : Path.Combine(dir, $"{name}_{i}{ext}");
-            string dst = Path.Combine(dir, $"{name}_{i + 1}{ext}");
-            if (File.Exists(src)) File.Move(src, dst);
+            _pendingDay = day;
+            return false;
         }
+        _pendingDay = null;
+        DeleteOldFiles();
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes the oldest files when the log needs more space than MaxFileCount full files, plus
+    /// half a file so that the last days are kept even if that is 1. The number of files doesn't
+    /// matter, so small daily files are kept for a long time.
+    /// </summary>
+    private void DeleteOldFiles()
+    {
+        long total = 0;
+        foreach (var (path, _, _) in OlderFiles().AsEnumerable().Reverse())
+        {
+            total += new FileInfo(path).Length;
+            // One full file less, because the current file needs space too
+            if (total <= MaxFileSizeBytes * (_maxFileCount - 1) + MaxFileSizeBytes / 2) continue;
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* next time */ }
+        }
+    }
+
+    /// <summary>
+    /// The older parts of the log, oldest first. Up to version 2.0.0 they were named Log_2.txt,
+    /// Log_3.txt …, with the highest number for the oldest.
+    /// </summary>
+    private List<(string Path, DateTime Day, int Part)> OlderFiles()
+    {
+        string current = Path.GetFullPath(_logFilePath);
+        string dir     = Path.GetDirectoryName(current)!;
+        string prefix  = Path.GetFileNameWithoutExtension(current) + "_";
+        string ext     = Path.GetExtension(current);
+        var files = new List<(string Path, DateTime Day, int Part)>();
+        if (!Directory.Exists(dir)) return files;
+
+        foreach (string path in Directory.EnumerateFiles(dir))
+        {
+            string name = Path.GetFileName(path);
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || !name.EndsWith(ext, StringComparison.OrdinalIgnoreCase)
+                || name.Length <= prefix.Length + ext.Length) continue;
+
+            string[] parts = name[prefix.Length..^ext.Length].Split('_');
+            int number = 1;
+            if (parts.Length == 2 && !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out number)) continue;
+            if (parts.Length <= 2 && DateTime.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                                                            DateTimeStyles.None, out var day))
+                files.Add((path, day, number));
+            else if (parts.Length == 1 && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out number)
+                     && number >= 2 && number <= _maxFileCount)
+                files.Add((path, DateTime.MinValue, -number));
+        }
+        return files.OrderBy(f => f.Day).ThenBy(f => f.Part).ToList();
     }
 
     // ── USB copy ──────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Copies the log file and its older parts (Log_2.txt …) to a USB drive and returns the
+    /// Copies the log file and its older parts to a USB drive and returns the
     /// target folder. Files that are already there unchanged are skipped. Can take a while and
     /// throws if the drive is full, write-protected or gone.
     /// </summary>
@@ -193,11 +265,9 @@ public sealed class CsvExportService
         string target = Path.Combine(targetRoot, Path.GetFileName(dir));
         Directory.CreateDirectory(target);
 
-        string name = Path.GetFileNameWithoutExtension(source);
-        string ext  = Path.GetExtension(source);
-        CopyIfChanged(source, Path.Combine(target, name + ext));
-        for (int i = 2; i <= _maxFileCount; i++)
-            CopyIfChanged(Path.Combine(dir, $"{name}_{i}{ext}"), Path.Combine(target, $"{name}_{i}{ext}"));
+        CopyIfChanged(source, Path.Combine(target, Path.GetFileName(source)));
+        foreach (var (path, _, _) in OlderFiles())
+            CopyIfChanged(path, Path.Combine(target, Path.GetFileName(path)));
         return target;
     }
 

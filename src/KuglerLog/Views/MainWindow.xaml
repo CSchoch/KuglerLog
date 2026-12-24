@@ -128,6 +128,12 @@
                     <MenuItem Header="Fehler"    Style="{StaticResource FilterMenuItem}"
                               IsChecked="{Binding Data.FilterError, Source={StaticResource Proxy}}"/>
                     <Separator/>
+                    <!-- Filled when it opens; the entry in it makes WPF show it as a submenu -->
+                    <MenuItem x:Name="miListRows" Header="Zeilen in der Liste"
+                              SubmenuOpened="MiListRows_SubmenuOpened">
+                        <MenuItem/>
+                    </MenuItem>
+                    <Separator/>
                     <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
                     <MenuItem Header="Importieren…" Click="MiImport_Click"/>
                 </ContextMenu>
