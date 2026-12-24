@@ -1,0 +1,378 @@
+using System.IO;
+using System.Reflection;
+using KuglerLog.Models;
+using KuglerLog.Services;
+using KuglerLog.Tests.Support;
+using KuglerLog.ViewModels;
+using Xunit;
+
+namespace KuglerLog.Tests.ViewModels;
+
+public sealed class MainViewModelTests : IDisposable
+{
+    private static readonly DateTime Time = new(2026, 12, 24, 10, 20, 30);
+
+    private readonly TempFolder _folder = new();
+    private readonly string _log;
+
+    public MainViewModelTests() => _log = _folder.File("Log.txt");
+
+    public void Dispose() => _folder.Dispose();
+
+    /// <summary>Runs a test on the UI thread with a view model that writes to the test folder.</summary>
+    private Task Test(Func<MainViewModel, Task> test, params string[] args) => Ui.Run(async () =>
+    {
+        using var vm = new MainViewModel();
+        vm.ApplyArgs(AppArgs.Parse(["-Path", _log, .. args]));
+        await test(vm);
+    });
+
+    private static string[] Texts(MainViewModel vm) => vm.FilteredEntries.Select(e => e.Text).ToArray();
+
+    private static Task WaitForTexts(MainViewModel vm, params string[] expected) =>
+        Wait.Until(() => Texts(vm).SequenceEqual(expected), string.Join(", ", expected));
+
+    /// <summary>Calls what a timer calls that only fires after minutes.</summary>
+    private static void Elapse(MainViewModel vm, string handler) =>
+        typeof(MainViewModel).GetMethod(handler, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(vm, [null, null]);
+
+    // ── Connection ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Messages_of_the_plc_are_shown_and_saved() => Test(async vm =>
+    {
+        using var plc = new SimulatedPlc();
+        (vm.IpAddress, vm.Port) = (SimulatedPlc.Ip, plc.Port);
+        Assert.Equal("Verbinden", vm.ConnectLabel);
+
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        await plc.AcceptAsync();
+        Assert.Equal("Trennen", vm.ConnectLabel);
+        await Wait.Until(() => vm.IsConnected, "connection");
+        Assert.Equal($"Verbunden mit 127.0.0.1:{plc.Port}", vm.StatusText);
+
+        await plc.SendAndReadAckAsync(Telegram.Type02(1, "Wiegen beendet", Time));
+        Assert.Contains("Wiegen beendet", File.ReadAllText(_log)); // saved before the answer
+
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        Assert.False(vm.IsConnected);
+        Assert.Equal("Nicht verbunden", vm.StatusText);
+        Assert.Equal([$"Verbunden mit 127.0.0.1:{plc.Port}", "Wiegen beendet", "Verbindung beendet"], Texts(vm));
+    });
+
+    [Fact]
+    public async Task Many_messages_arrive_completely_and_in_order()
+    {
+        const int count = 3000;
+        using var plc = new SimulatedPlc();
+        await Test(async vm =>
+        {
+            await plc.AcceptAsync();
+            var sending = Task.Run(async () =>
+            {
+                for (int i = 0; i < count; i++)
+                    await plc.SendAsync(i % 10 == 0 ? Telegram.Type03((byte)i, $"Nr. {i}", Time, 1, [(byte)i])
+                                                    : Telegram.Type02((byte)i, $"Nr. {i}", Time));
+            });
+            for (int i = 0; i < count; i++) await plc.ReadAckAsync();
+            await sending;
+            Assert.Equal(Enumerable.Range(0, count).Select(i => $"Nr. {i}"), Texts(vm).Skip(1));
+        }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
+        Assert.Equal(Enumerable.Range(0, count).Select(i => $"Nr. {i}"),
+                     File.ReadLines(_log).Where(l => l.Contains(";Nr. ")).Select(l => l.Split(';')[2]));
+    }
+
+    [Fact]
+    public Task Same_connection_error_is_shown_only_once() => Test(async vm =>
+    {
+        (vm.IpAddress, vm.Port) = (SimulatedPlc.Ip, 70_000);
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        await Wait.Until(() => Texts(vm).Length > 0, "error entry");
+        await Task.Delay(2500);
+        Assert.Equal("Programm, Fehler", Assert.Single(vm.FilteredEntries).EntryTypeLabel);
+    });
+
+    // ── Decoder ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Decoder_and_connection_start_with_the_program()
+    {
+        using var plc = new SimulatedPlc();
+        await Test(async vm =>
+        {
+            await plc.AcceptAsync();
+            await plc.SendAndReadAckAsync(Telegram.Type03(1, "Daten", Time, 5, [42]));
+            Assert.Equal("5/42", vm.FilteredEntries[^1].Data);
+            Assert.Equal(_folder.File("a.kld"), vm.DecoderPath);
+            Assert.True(vm.Decoder.IsCompiled);
+            Assert.Equal("", vm.DecoderLastError);
+        }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect",
+           "-Decoder", _folder.File("a.kld", "return DataType + \"/\" + Data[0];"));
+        Assert.Contains(";Daten;5/42\r\n    # Rohdaten Typ 5: 2A\r\n", File.ReadAllText(_log));
+    }
+
+    [Fact]
+    public async Task Decoder_next_to_the_program_is_loaded_automatically()
+    {
+        File.WriteAllText(MainViewModel.DefaultDecoderPath, DecoderScriptService.DefaultScript);
+        try { await Test(vm => Wait.Until(() => vm.Decoder.IsCompiled, "decoder")); }
+        finally { File.Delete(MainViewModel.DefaultDecoderPath); }
+    }
+
+    [Fact]
+    public Task Decoder_problems_are_shown_in_the_list() => Test(async vm =>
+    {
+        string bad = _folder.File("bad.kld", "return a;\nreturn b;"), missing = _folder.File("x.kld");
+        string missingFolder = Path.Combine(_folder.Path, "x", "x.kld");
+        Assert.False(await vm.LoadAndCompileDecoderAsync(bad));
+        Assert.False(await vm.LoadAndCompileDecoderAsync(missing));
+        Assert.False(await vm.LoadAndCompileDecoderAsync(missingFolder));
+        Assert.False(await vm.LoadAndCompileDecoderAsync(_folder.Path)); // a folder can't be read
+
+        var entries = vm.FilteredEntries;
+        Assert.StartsWith("Decoder: ", entries[0].Text);
+        Assert.Equal(2, entries[0].Data.Split('\n').Length); // all errors
+        Assert.Equal($"Decoder: Datei nicht gefunden ({missing})", entries[1].Text);
+        Assert.Equal($"Decoder: Datei nicht gefunden ({missingFolder})", entries[2].Text);
+        Assert.All(entries, e => Assert.Equal("Programm, Fehler", e.EntryTypeLabel));
+        Assert.Equal(4, entries.Count);
+    });
+
+    // ── Filter ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Filters_and_search_change_the_list()
+    {
+        using var plc = new SimulatedPlc();
+        await Test(async vm =>
+        {
+            string connected = $"Verbunden mit 127.0.0.1:{plc.Port}";
+            byte[] telegram = Telegram.Type02(1, "Wiegen", Time);
+            string raw = LogEntry.ToHex(telegram);
+            await plc.AcceptAsync();
+            await plc.SendAndReadAckAsync(telegram);
+            vm.AddMessage("Fehler\r\nim Test", isError: true);
+            Assert.Equal([connected, "Wiegen", "Fehler im Test"], Texts(vm)); // raw bytes are hidden at first
+
+            vm.FilterBinary = true;
+            await WaitForTexts(vm, connected, "Wiegen", raw, "Fehler im Test");
+            vm.FilterController = false;
+            await WaitForTexts(vm, connected, "Fehler im Test");
+            vm.FilterError = false;
+            await WaitForTexts(vm, connected);
+            vm.FilterApp = false;
+            await WaitForTexts(vm);
+            vm.AddMessage("versteckt", isError: false);
+            Assert.Empty(vm.FilteredEntries);
+            vm.FilterApp = vm.FilterController = vm.FilterError = true;
+            vm.FilterBinary = false;
+            await WaitForTexts(vm, connected, "Wiegen", "Fehler im Test", "versteckt");
+
+            vm.SearchText = "fehler";
+            await WaitForTexts(vm, "Fehler im Test");
+            vm.SearchScope = SearchScope.Added;
+            await WaitForTexts(vm);
+        }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
+    }
+
+    [Fact]
+    public Task Entries_that_arrive_while_filtering_are_not_lost() => Test(async vm =>
+    {
+        vm.AddMessage("a1", false);
+        vm.AddMessage("b1", false);
+        vm.SearchScope = SearchScope.Text; // starts filtering in the background
+        vm.AddMessage("a2", false);
+        await Wait.Until(() => vm.FilteredEntries.Count == 3, "all entries");
+        await Task.Delay(100);
+        Assert.Equal(["a1", "b1", "a2"], Texts(vm));
+    });
+
+    [Fact]
+    public Task Date_option_changes_the_entries_in_the_list() => Test(async vm =>
+    {
+        vm.AddMessage("a", false);
+        Assert.Equal(12, vm.FilteredEntries[0].AddedFormatted.Length);
+        vm.ShowDate = true;
+        await Wait.Until(() => vm.FilteredEntries[0].AddedFormatted.Length == 23, "date");
+        vm.AddMessage("b", false);
+        Assert.Equal(23, vm.FilteredEntries[1].AddedFormatted.Length);
+    });
+
+    // ── List length ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task List_keeps_only_the_newest_entries_but_the_file_has_all() => Test(async vm =>
+    {
+        Assert.Equal(AppSettings.MinListRows, vm.ListRows); // 5 is too few
+        for (int i = 1; i <= 1001; i++) vm.AddMessage($"Nr. {i}", false);
+        await Wait.Until(() => vm.FilteredEntries.Count == 900, "shorter list");
+        Assert.Equal("Nr. 102", vm.FilteredEntries[0].Text);
+        Assert.Equal("Nr. 1001", vm.FilteredEntries[^1].Text);
+        Assert.Equal(1001, File.ReadLines(_log).Count(l => l.Contains(";Nr. ")));
+    }, "-RowCount", "5");
+
+    [Fact]
+    public Task List_may_grow_while_the_user_reads_it() => Test(async vm =>
+    {
+        vm.IsListInUse = () => true;
+        for (int i = 1; i <= 5000; i++) vm.AddMessage($"Nr. {i}", false);
+        Assert.Equal(5000, vm.FilteredEntries.Count);
+        vm.AddMessage("zu viel", false);
+        await Wait.Until(() => vm.FilteredEntries.Count == 900, "shorter list");
+    }, "-RowCount", "1000");
+
+    [Fact]
+    public Task List_length_is_remembered() => Test(async vm =>
+    {
+        string oldPath = AppSettings.FilePath;
+        AppSettings.FilePath = _folder.File("settings.json");
+        try
+        {
+            for (int i = 1; i <= 1500; i++) vm.AddMessage($"Nr. {i}", false);
+            vm.SetListRows(2000);
+            Assert.Equal(1500, vm.FilteredEntries.Count);
+            vm.SetListRows(1000);
+            await Wait.Until(() => vm.FilteredEntries.Count == 1000, "shorter list");
+            Assert.Equal("Nr. 501", vm.FilteredEntries[0].Text);
+            using (var next = new MainViewModel()) Assert.Equal(1000, next.ListRows);
+
+            AppSettings.FilePath = _folder.Path; // can't be written
+            vm.SetListRows(3000);
+            Assert.StartsWith("Einstellung konnte nicht gespeichert werden: ", vm.FilteredEntries[^1].Text);
+        }
+        finally { AppSettings.FilePath = oldPath; }
+    });
+
+    // ── Log file ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Entries_wait_until_the_file_can_be_written() => Test(vm =>
+    {
+        vm.LogFilePath = _folder.Path; // a folder
+        vm.AddMessage("a", false);
+        Assert.StartsWith("Protokolldatei kann nicht geschrieben werden: ", vm.FilteredEntries[1].Text);
+        vm.AddMessage("b", false);
+        Assert.Equal(3, vm.FilteredEntries.Count); // the problem is reported once
+        Assert.Equal(3, vm.RetrySave());
+
+        vm.ExportAndClearCommand.Execute(null);
+        Assert.Equal(3, vm.FilteredEntries.Count);
+        Assert.Equal("Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert", vm.StatusText);
+
+        vm.LogFilePath = _log;
+        Assert.Equal(0, vm.RetrySave());
+        Assert.Equal($"Protokolldatei wird wieder geschrieben ({_log})", vm.FilteredEntries[^1].Text);
+        Assert.Equal(["a", "Pro", "b", "Pro"],
+                     File.ReadLines(_log).Where(l => char.IsDigit(l[0])).Select(l => l.Split(';')[2]).Select(t => t[..Math.Min(3, t.Length)]));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Not_more_than_50000_entries_wait() => Test(async vm =>
+    {
+        vm.LogFilePath = _folder.Path;
+        string record = SimulatedExport.Record("x", "TOD#1:00:00", "D#2020-01-01");
+        await vm.ImportXmlAsync(_folder.File("big.xml", SimulatedExport.Create(Enumerable.Repeat(record, 50_010).ToArray())));
+        Assert.InRange(vm.RetrySave(), 50_000, 50_001); // plus the error entry
+        vm.LogFilePath = _log;
+    });
+
+    [Fact]
+    public Task Export_clears_the_list() => Test(async vm =>
+    {
+        vm.AddMessage("a", false);
+        vm.FilterBinary = true; // a filter is still running
+        vm.ExportAndClearCommand.Execute(null);
+        await Task.Delay(200);
+        Assert.Empty(vm.FilteredEntries);
+        Assert.Contains(";a\r\n", File.ReadAllText(_log));
+    });
+
+    [Fact]
+    public Task Memory_check_does_nothing_with_enough_memory() => Test(async vm =>
+    {
+        vm.AddMessage("a", false);
+        Elapse(vm, "OnMemoryCheck");
+        await Task.Delay(100);
+        Assert.Single(vm.FilteredEntries);
+    });
+
+    // ── USB ───────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Button_shows_the_drive_of_the_stick() => Test(vm =>
+    {
+        vm.OnUsbArrived('E');
+        Assert.Equal("Export (E:)", vm.UsbDriveLabel);
+        vm.OnUsbRemoved('F');
+        Assert.Equal('E', vm.UsbDrive);
+        vm.OnUsbRemoved('E');
+        Assert.Equal("Export", vm.UsbDriveLabel);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task Export_copies_the_log_to_the_stick()
+    {
+        using var stick = new SimulatedUsbStick();
+        string copy = Path.Combine(stick.Root, Path.GetFileName(_folder.Path), "Log.txt");
+        await Test(async vm =>
+        {
+            vm.AddMessage("a", false);
+            vm.OnUsbArrived(stick.Drive);
+            vm.ExportAndClearCommand.Execute(null);
+            vm.ExportAndClearCommand.Execute(null); // still busy
+            await Wait.Until(() => vm.StatusText.EndsWith("kopiert"), "copy");
+            Assert.Contains(";a\r\n", File.ReadAllText(copy));
+            vm.AddMessage("b", false);
+        });
+        Assert.Contains(";b\r\n", File.ReadAllText(copy)); // closing the program copies too
+    }
+
+    [Fact]
+    public async Task Finished_day_is_copied_to_the_stick()
+    {
+        using var stick = new SimulatedUsbStick();
+        await Test(async vm =>
+        {
+            vm.AddMessage("gestern", false);
+            vm.OnUsbArrived(stick.Drive);
+            Elapse(vm, "OnMinuteCheck"); // same day, nothing happens
+            Assert.Equal("Nicht verbunden", vm.StatusText);
+
+            File.SetLastWriteTime(_log, DateTime.Now.AddDays(-1));
+            Elapse(vm, "OnMinuteCheck");
+            await Wait.Until(() => vm.StatusText.EndsWith("kopiert"), "copy");
+            Assert.True(File.Exists(Path.Combine(stick.Root, Path.GetFileName(_folder.Path), $"Log_{DateTime.Today.AddDays(-1):yyyy-MM-dd}.txt")));
+        });
+    }
+
+    [Fact]
+    public async Task Missing_stick_is_reported()
+    {
+        char drive = SimulatedUsbStick.FreeDrive();
+        await Test(async vm =>
+        {
+            vm.AddMessage("a", false);
+            vm.OnUsbArrived(drive);
+            vm.ExportAndClearCommand.Execute(null);
+            await Wait.Until(() => vm.FilteredEntries.Count > 0, "error entry");
+            Assert.Equal($"USB-Export auf {drive}: fehlgeschlagen", vm.StatusText);
+        });
+        // Once for the export and once for closing
+        Assert.Equal(2, File.ReadLines(_log).Count(l => l.Contains("USB-Export auf")));
+    }
+
+    // ── Import ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Several_files_are_imported_and_bad_ones_reported() => Test(async vm =>
+    {
+        string good  = _folder.File("a.xml", SimulatedExport.Create(SimulatedExport.Record("Import", "TOD#1:00:00", "D#2020-01-01")));
+        string empty = _folder.File("b.xml", "<Unit/>"), missing = _folder.File("c.xml");
+        await vm.ImportXmlAsync(good, empty, missing);
+        Assert.Equal(["Import", $"Import: Die Datei enthält keine Protokolleinträge ({empty})",
+                      $"Import: Datei oder Ordner nicht gefunden ({missing})"], Texts(vm));
+        Assert.Contains("01.01.2020 01:00:00:000;Import", File.ReadAllText(_log));
+    });
+}

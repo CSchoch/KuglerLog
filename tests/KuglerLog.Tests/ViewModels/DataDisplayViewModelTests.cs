@@ -1,0 +1,17 @@
+using KuglerLog.Models;
+using KuglerLog.ViewModels;
+using Xunit;
+
+namespace KuglerLog.Tests.ViewModels;
+
+public class DataDisplayViewModelTests
+{
+    [Fact]
+    public void Shows_the_data_of_an_entry()
+    {
+        var vm = new DataDisplayViewModel();
+        vm.Show(LogEntry.Create(DateTime.Now, new DateTime(2026, 12, 24, 10, 20, 30), "Wiegen", "x: 1", 3, EntryType.Controller, false));
+        Assert.Equal("Kugler Log – Daten  [10:20:30:000]  Wiegen", vm.Title);
+        Assert.Equal("x: 1", vm.Content);
+    }
+}
