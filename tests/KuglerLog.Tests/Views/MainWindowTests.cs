@@ -229,6 +229,8 @@ public sealed class MainWindowTests : IDisposable
     [Fact]
     public Task Text_column_takes_the_remaining_width() => Test(async (window, _) =>
     {
+        window.Width = 700; // Windows makes no window much wider than the screen
+        await Ui.Idle();
         double width = window.colText.Width;
         window.Width += 200;
         await Ui.Idle();
