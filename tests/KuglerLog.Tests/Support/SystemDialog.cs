@@ -10,9 +10,7 @@ namespace KuglerLog.Tests.Support;
 public static class SystemDialog
 {
     /// <summary>Buttons of a message box. An OK button without any other has the number of "Cancel".</summary>
-    public const int OnlyOk = 2, Yes = 6, No = 7;
-
-    private const int Ok = 1, Cancel = 2;
+    public const int Ok = 1, Cancel = 2, OnlyOk = 2, Yes = 6, No = 7;
 
     private const int WM_GETTEXT = 0x000D, WM_CLOSE = 0x0010, WM_COMMAND = 0x0111,
                       EM_SETSEL = 0x00B1, EM_REPLACESEL = 0x00C2;

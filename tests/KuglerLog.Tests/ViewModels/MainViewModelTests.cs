@@ -42,21 +42,22 @@ public sealed class MainViewModelTests : IDisposable
     public Task Messages_of_the_plc_are_shown_and_saved() => Test(async vm =>
     {
         using var plc = new SimulatedPlc();
-        (vm.IpAddress, vm.Port) = (SimulatedPlc.Ip, plc.Port);
-        Assert.Equal("Verbinden", vm.ConnectLabel);
+        (vm.IpAddress, vm.Port) = (SimulatedPlc.Ip, $"{plc.Port}");
+        Assert.Equal(("Verbinden", "Nicht verbunden"), (vm.ConnectLabel, vm.ConnectionState));
 
         await vm.ToggleConnectCommand.ExecuteAsync(null);
+        Assert.Equal(("Trennen", "Verbindet…"), (vm.ConnectLabel, vm.ConnectionState));
         await plc.AcceptAsync();
-        Assert.Equal("Trennen", vm.ConnectLabel);
         await Wait.Until(() => vm.IsConnected, "connection");
-        Assert.Equal($"Verbunden mit 127.0.0.1:{plc.Port}", vm.StatusText);
+        Assert.Equal("Verbunden", vm.ConnectionState);
+        Assert.Equal($"Verbunden mit 127.0.0.1:{plc.Port}", vm.ConnectionDetails);
 
         await plc.SendAndReadAckAsync(Telegram.Type02(1, "Wiegen beendet", Time));
         Assert.Contains("Wiegen beendet", File.ReadAllText(_log)); // saved before the answer
 
         await vm.ToggleConnectCommand.ExecuteAsync(null);
         Assert.False(vm.IsConnected);
-        Assert.Equal("Nicht verbunden", vm.StatusText);
+        Assert.Equal(("Nicht verbunden", "Nicht verbunden"), (vm.ConnectionState, vm.ConnectionDetails));
         Assert.Equal([$"Verbunden mit 127.0.0.1:{plc.Port}", "Wiegen beendet", "Verbindung beendet"], Texts(vm));
     });
 
@@ -85,12 +86,45 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public Task Same_connection_error_is_shown_only_once() => Test(async vm =>
     {
-        (vm.IpAddress, vm.Port) = (SimulatedPlc.Ip, 70_000);
+        vm.IpAddress = "0.0.0.0"; // fails at once
         await vm.ToggleConnectCommand.ExecuteAsync(null);
         await Wait.Until(() => Texts(vm).Length > 0, "error entry");
         await Task.Delay(2500);
-        Assert.Equal("Programm, Fehler", Assert.Single(vm.FilteredEntries).EntryTypeLabel);
+        var entry = Assert.Single(vm.FilteredEntries);
+        Assert.True(entry.IsError);
+        Assert.Equal(("Neuer Versuch…", entry.Text), (vm.ConnectionState, vm.ConnectionDetails));
     });
+
+    [Fact]
+    public async Task State_follows_a_dropped_connection()
+    {
+        using var plc = new SimulatedPlc();
+        await Test(async vm =>
+        {
+            await plc.AcceptAsync();
+            await Wait.Until(() => vm.ConnectionState == "Verbunden", "connection");
+            plc.Drop();
+            await Wait.Until(() => vm.ConnectionState == "Neuer Versuch…", "retry");
+            await plc.AcceptAsync();
+            await Wait.Until(() => vm.ConnectionState == "Verbunden", "second connection");
+            Assert.False(vm.IsRetrying);
+        }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
+    }
+
+    [Fact]
+    public Task Connecting_needs_a_valid_address_and_port() => Test(async vm =>
+    {
+        await Task.Delay(100);
+        Assert.False(vm.IsConnectionRequested); // -AutoConnect with the wrong port
+        Assert.Equal(vm.PortError, vm.InputError);
+        Assert.False(vm.ToggleConnectCommand.CanExecute(null));
+
+        vm.IpAddress = "1.2.3";
+        Assert.Equal(vm.AddressError, vm.InputError); // the first mistake comes first
+        (vm.IpAddress, vm.Port) = ("127.0.0.1", "5000");
+        Assert.Equal("", vm.InputError);
+        Assert.True(vm.ToggleConnectCommand.CanExecute(null));
+    }, "-Port", "70000", "-AutoConnect");
 
     // ── Decoder ───────────────────────────────────────────────────────────────
 
@@ -255,9 +289,11 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(3, vm.FilteredEntries.Count); // the problem is reported once
         Assert.Equal(3, vm.RetrySave());
 
-        vm.ExportAndClearCommand.Execute(null);
+        vm.ClearList();
         Assert.Equal(3, vm.FilteredEntries.Count);
         Assert.Equal("Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert", vm.StatusText);
+        vm.ExportCommand.Execute(null);
+        Assert.Equal("Protokolldatei konnte nicht geschrieben werden – nicht exportiert", vm.StatusText);
 
         vm.LogFilePath = _log;
         Assert.Equal(0, vm.RetrySave());
@@ -278,13 +314,16 @@ public sealed class MainViewModelTests : IDisposable
     });
 
     [Fact]
-    public Task Export_clears_the_list() => Test(async vm =>
+    public Task Cleared_entries_stay_in_the_file() => Test(async vm =>
     {
+        Assert.True(vm.IsListEmpty);
         vm.AddMessage("a", false);
+        Assert.False(vm.IsListEmpty);
         vm.FilterBinary = true; // a filter is still running
-        vm.ExportAndClearCommand.Execute(null);
+        vm.ClearList();
         await Task.Delay(200);
         Assert.Empty(vm.FilteredEntries);
+        Assert.Equal((0, true), (vm.ListCount, vm.IsListEmpty));
         Assert.Contains(";a\r\n", File.ReadAllText(_log));
     });
 
@@ -320,9 +359,9 @@ public sealed class MainViewModelTests : IDisposable
         {
             vm.AddMessage("a", false);
             vm.OnUsbArrived(stick.Drive);
-            vm.ExportAndClearCommand.Execute(null);
-            vm.ExportAndClearCommand.Execute(null); // still busy
-            await Wait.Until(() => vm.StatusText.EndsWith("kopiert"), "copy");
+            await vm.ExportCommand.ExecuteAsync(null);
+            Assert.EndsWith("kopiert", vm.StatusText);
+            Assert.Equal("a", vm.FilteredEntries[0].Text); // the list stays
             Assert.Contains(";a\r\n", File.ReadAllText(copy));
             vm.AddMessage("b", false);
         });
@@ -338,7 +377,7 @@ public sealed class MainViewModelTests : IDisposable
             vm.AddMessage("gestern", false);
             vm.OnUsbArrived(stick.Drive);
             Elapse(vm, "OnMinuteCheck"); // same day, nothing happens
-            Assert.Equal("Nicht verbunden", vm.StatusText);
+            Assert.Equal("", vm.StatusText);
 
             File.SetLastWriteTime(_log, DateTime.Now.AddDays(-1));
             Elapse(vm, "OnMinuteCheck");
@@ -355,13 +394,20 @@ public sealed class MainViewModelTests : IDisposable
         {
             vm.AddMessage("a", false);
             vm.OnUsbArrived(drive);
-            vm.ExportAndClearCommand.Execute(null);
-            await Wait.Until(() => vm.FilteredEntries.Count > 0, "error entry");
+            await vm.ExportCommand.ExecuteAsync(null);
             Assert.Equal($"USB-Export auf {drive}: fehlgeschlagen", vm.StatusText);
         });
         // Once for the export and once for closing
         Assert.Equal(2, File.ReadLines(_log).Count(l => l.Contains("USB-Export auf")));
     }
+
+    [Fact]
+    public Task Export_without_a_stick_says_so() => Test(async vm =>
+    {
+        Assert.SkipWhen(UsbDetectionService.FindDrive() is not null, "A real USB stick is plugged in");
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.Equal("Kein USB-Stick gefunden. Stick einstecken und erneut exportieren.", vm.StatusText);
+    });
 
     // ── Import ────────────────────────────────────────────────────────────────
 

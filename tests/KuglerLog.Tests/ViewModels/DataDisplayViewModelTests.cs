@@ -13,5 +13,7 @@ public class DataDisplayViewModelTests
         vm.Show(LogEntry.Create(DateTime.Now, new DateTime(2026, 12, 24, 10, 20, 30), "Wiegen", "x: 1", 3, EntryType.Controller, false));
         Assert.Equal("Kugler Log – Daten  [10:20:30:000]  Wiegen", vm.Title);
         Assert.Equal("x: 1", vm.Content);
+        vm.Show(LogEntry.Create(DateTime.Now, DateTime.Now, "Leer", "", 2, EntryType.Controller, false));
+        Assert.Equal("Keine Daten", vm.Content);
     }
 }

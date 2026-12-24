@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using KuglerLog.Services;
+using KuglerLog.ViewModels;
 
 namespace KuglerLog.Tests.Support;
 
@@ -88,9 +89,16 @@ public static class Ui
             // Windows left over from a failed test would disturb the next ones
             await App.Dispatcher.InvokeAsync(() =>
             {
-                foreach (var window in App.Windows.Cast<Window>().ToList()) window.Close();
+                foreach (var window in App.Windows.Cast<Window>().ToList()) Close(window);
             });
         }
+    }
+
+    /// <summary>Closes a window. The main window would copy the test log to a real USB stick otherwise.</summary>
+    public static void Close(Window window)
+    {
+        if (window.DataContext is MainViewModel vm) vm.UsbDrive = null;
+        window.Close();
     }
 
     /// <summary>Waits until everything that is pending on the UI thread is done.</summary>

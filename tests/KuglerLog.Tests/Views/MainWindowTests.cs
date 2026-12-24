@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -29,7 +31,7 @@ public sealed class MainWindowTests : IDisposable
         window.Activate();
         await Ui.Idle();
         await test(window, vm);
-        window.Close();
+        Ui.Close(window);
     });
 
     private static async Task AddMessages(MainViewModel vm, int count, string text = "Nr.")
@@ -133,7 +135,7 @@ public sealed class MainWindowTests : IDisposable
         other.Show();
         other.Activate();
         await Wait.Until(() => !window.IsActive, "other window");
-        vm.ExportAndClearCommand.Execute(null); // the entry with the focus is gone
+        vm.ClearList(); // the entry with the focus is gone
         window.Activate();
         await Wait.Until(() => window.IsActive, "main window");
         await Wait.Until(() => window.lvLog.IsKeyboardFocusWithin, "focus in the list");
@@ -193,7 +195,7 @@ public sealed class MainWindowTests : IDisposable
     public Task Columns_can_be_hidden_and_come_back_to_their_place() => Test(async (window, _) =>
     {
         var columns = ((GridView)window.lvLog.View).Columns;
-        string[] all = ["Hinzugefügt", "Zeit", "Text", "Typ"];
+        string[] all = ["Hinzugefügt", "Zeit", "Text", "Daten", "Typ"];
         string[] Visible() => columns.Select(c => (string)c.Header).ToArray();
 
         async Task Toggle(string header)
@@ -212,12 +214,14 @@ public sealed class MainWindowTests : IDisposable
         Assert.Equal(all, Visible());
         await Toggle("Zeit");
         await Toggle("Hinzugefügt");
+        await Toggle("Daten");
         Assert.Equal(["Text", "Typ"], Visible());
         await Toggle("Text");
         await Toggle("Typ");
         Assert.Equal(["Typ"], Visible());
         await Toggle("Zeit");
         await Toggle("Text");
+        await Toggle("Daten");
         await Toggle("Hinzugefügt");
         Assert.Equal(all, Visible());
     });
@@ -240,10 +244,42 @@ public sealed class MainWindowTests : IDisposable
 
     // ── Data window ───────────────────────────────────────────────────────────
 
+    private static DataDisplayWindow? DataWindowOf(MainWindow window) =>
+        window.OwnedWindows.OfType<DataDisplayWindow>().SingleOrDefault();
+
+    [Fact]
+    public Task Link_and_enter_open_the_data_and_leave_the_focus_in_the_list() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("leer", false);
+        vm.AddMessage("a", false, "Daten a");
+        await Ui.Idle();
+        window.lvLog.UpdateLayout();
+        DependencyObject Row(int index) => window.lvLog.ItemContainerGenerator.ContainerFromIndex(index);
+        Button Link(int index) => Ui.Find<Button>(Row(index), b => b.Content as string == "Anzeigen");
+        Assert.False(Link(0).IsVisible);
+        Assert.True(Link(1).IsVisible);
+
+        Ui.Click(Link(1));
+        await Ui.Idle();
+        Assert.Equal("Daten a", Ui.Find<TextBox>(DataWindowOf(window)!).Text);
+        Assert.Equal(1, window.lvLog.SelectedIndex);
+        Assert.True(window.IsActive);
+        Assert.Same(Row(1), Keyboard.FocusedElement);
+
+        window.lvLog.SelectedIndex = 0;
+        await Ui.Idle();
+        Assert.Equal("Keine Daten", Ui.Find<TextBox>(DataWindowOf(window)!).Text);
+        DataWindowOf(window)!.Close();
+
+        window.lvLog.SelectedIndex = 1;
+        Assert.True(Ui.Press(window.lvLog, Key.Enter));
+        Assert.NotNull(DataWindowOf(window));
+    });
+
     [Fact]
     public Task Double_click_opens_the_data_window_which_follows_the_selection() => Test(async (window, vm) =>
     {
-        DataDisplayWindow? DataWindow() => window.OwnedWindows.OfType<DataDisplayWindow>().SingleOrDefault();
+        DataDisplayWindow? DataWindow() => DataWindowOf(window);
         vm.AddMessage("leer", false);
         vm.AddMessage("a", false, "Daten a");
         vm.AddMessage("b", false, "Daten b");
@@ -277,7 +313,7 @@ public sealed class MainWindowTests : IDisposable
         window.tbPort.Text = "1234";
         window.tbSearch.Text = "abc";
         window.cbSearchScope.SelectedIndex = 3;
-        Assert.Equal(("10.0.0.1", 1234, "abc", SearchScope.Text), (vm.IpAddress, vm.Port, vm.SearchText, vm.SearchScope));
+        Assert.Equal(("10.0.0.1", "1234", "abc", SearchScope.Text), (vm.IpAddress, vm.Port, vm.SearchText, vm.SearchScope));
 
         var menu = window.lvLog.ContextMenu!;
         menu.IsOpen = true;
@@ -288,6 +324,79 @@ public sealed class MainWindowTests : IDisposable
         Assert.True(vm.FilterBinary);
         Assert.False(vm.FilterError);
         menu.IsOpen = false;
+    });
+
+    [Fact]
+    public Task Wrong_address_disables_the_connect_button() => Test(async (window, _) =>
+    {
+        var connect = Ui.Find<Button>(window, b => b.Content as string == "Verbinden");
+        var error   = Ui.Find<TextBlock>(window, t => t.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path == "InputError");
+        Assert.True(connect.IsEnabled);
+        Assert.False(error.IsVisible);
+        window.tbIp.Text = "192.168.0";
+        await Ui.Idle();
+        Assert.False(connect.IsEnabled);
+        Assert.True(error.IsVisible);
+        Assert.StartsWith("Die IP-Adresse ist ungültig.", error.Text);
+    });
+
+    [Fact]
+    public Task Error_rows_are_marked() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("gut", isError: false);
+        vm.AddMessage("schlecht", isError: true);
+        await Ui.Idle();
+        ListViewItem Row(int index) => (ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(index);
+        Assert.NotEqual(window.FindResource("ErrorBrush"), Row(0).BorderBrush);
+        Assert.Equal(window.FindResource("ErrorBrush"), Row(1).BorderBrush);
+    });
+
+    [Fact]
+    public Task Extras_button_opens_its_menu() => Test(async (window, vm) =>
+    {
+        Ui.Click(window.btExtras);
+        await Ui.Idle();
+        Assert.True(window.extrasMenu.IsOpen);
+        Ui.Item(window.extrasMenu.Items, "Datum anzeigen").IsChecked = true;
+        Assert.True(vm.ShowDate);
+        window.extrasMenu.IsOpen = false;
+    });
+
+    [Fact]
+    public Task Clearing_the_list_asks_first() => Test(async (window, vm) =>
+    {
+        var clear = Ui.Find<Button>(window, b => b.Content as string == "Liste leeren");
+        Ui.Click(clear); // nothing to clear, so no question
+
+        vm.AddMessage("a", false);
+        string text = await SystemDialog.AnswerMessage(() => Ui.Click(clear), SystemDialog.Cancel);
+        Assert.StartsWith("1 Eintrag aus der Liste entfernen?", text);
+        Assert.Single(vm.FilteredEntries);
+
+        vm.AddMessage("b", false);
+        vm.AddMessage("c", true);
+        vm.FilterError = false;
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "filter");
+        text = await SystemDialog.AnswerMessage(() => Ui.Click(clear), SystemDialog.Ok);
+        Assert.StartsWith("2 Einträge und 1 ausgeblendete aus der Liste entfernen?", text);
+        Assert.Equal(0, vm.ListCount);
+    });
+
+    [Fact]
+    public Task Screen_reader_is_told_about_a_new_state() => Test(async (window, vm) =>
+    {
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        var messages = new ConcurrentQueue<string>();
+        void OnChanged(object sender, AutomationEventArgs e) => messages.Enqueue(((AutomationElement)sender).Current.Name);
+        // Like a real screen reader, not on the UI thread
+        await Task.Run(() => Automation.AddAutomationEventHandler(AutomationElementIdentifiers.LiveRegionChangedEvent,
+            AutomationElement.FromHandle(handle), TreeScope.Subtree, OnChanged));
+        try
+        {
+            vm.StatusText = "Protokoll kopiert";
+            await Wait.Until(() => messages.Contains("Protokoll kopiert"), "message for the screen reader");
+        }
+        finally { await Task.Run(Automation.RemoveAllEventHandlers); }
     });
 
     [Fact]
@@ -308,7 +417,7 @@ public sealed class MainWindowTests : IDisposable
     [Fact]
     public Task Log_file_can_be_chosen() => Test(async (window, vm) =>
     {
-        var button = Ui.Find<Button>(window, b => b.ToolTip as string == "Logdatei auswählen");
+        var button = Ui.Find<Button>(window, b => b.ToolTip as string == "Protokolldatei auswählen");
         await SystemDialog.ChooseFile(() => Ui.Click(button), null);
         Assert.Equal(_log, vm.LogFilePath);
         await SystemDialog.ChooseFile(() => Ui.Click(button), _folder.File("Neu.txt"));
