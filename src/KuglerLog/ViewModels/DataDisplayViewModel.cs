@@ -11,6 +11,6 @@ public sealed partial class DataDisplayViewModel : ObservableObject
     public void Show(LogEntry entry)
     {
         Title   = $"Kugler Log – Daten  [{entry.DeviceTimeFormatted}]  {entry.Text}";
-        Content = entry.Data;
+        Content = entry.HasData ? entry.Data : "Keine Daten";
     }
 }

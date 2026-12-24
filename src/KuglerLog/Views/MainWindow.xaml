@@ -4,7 +4,7 @@
         xmlns:vm="clr-namespace:KuglerLog.ViewModels"
         xmlns:local="clr-namespace:KuglerLog"
         Title="Kugler Log"
-        Width="740" Height="380" MinWidth="560" MinHeight="280"
+        Width="900" Height="560" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
 
     <Window.Resources>
@@ -13,6 +13,66 @@
 
         <Style x:Key="FilterMenuItem" TargetType="MenuItem">
             <Setter Property="IsCheckable" Value="True"/>
+        </Style>
+
+        <!-- Error colours; with high contrast the colours of the user are kept -->
+        <SolidColorBrush x:Key="ErrorBrush" Color="#B3261E"/>
+        <SolidColorBrush x:Key="ErrorBackground" Color="#FDE7E9"/>
+
+        <Style x:Key="InputBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="2"/>
+        </Style>
+
+        <Style x:Key="BarButton" TargetType="ButtonBase">
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="Margin" Value="6,2,0,2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <!-- Looks like a link, so that rows with data are not higher than the others -->
+        <Style x:Key="DataLink" TargetType="Button">
+            <Setter Property="Content" Value="Anzeigen"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline" Background="Transparent"
+                                   Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- No BasedOn: the list picks the template for rows with columns itself -->
+        <Style x:Key="LogRow" TargetType="ListViewItem">
+            <!-- The left edge is there in every row, so error rows are not moved -->
+            <Setter Property="BorderThickness" Value="4,0,0,0"/>
+            <!-- The theme has a fixed dark blue, which is unreadable on a black background -->
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+            <Setter Property="AutomationProperties.Name">
+                <Setter.Value>
+                    <MultiBinding StringFormat="{}{0}, {1}, {2}">
+                        <Binding Path="AddedFormatted"/>
+                        <Binding Path="Text"/>
+                        <Binding Path="EntryTypeLabel"/>
+                    </MultiBinding>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsError}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsError}" Value="True"/>
+                        <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="False"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{StaticResource ErrorBackground}"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
 
@@ -24,61 +84,137 @@
             <RowDefinition Height="Auto"/>  <!-- bottom bar -->
         </Grid.RowDefinitions>
 
-        <!-- ── Top toolbar ─────────────────────────────────────────────── -->
-        <ToolBarTray Grid.Row="0">
-            <ToolBar>
-                <!-- IP address -->
-                <Label Content="IP:" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbIp"
-                         Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
-                         Width="130" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+        <!-- ── Top bar ─────────────────────────────────────────────────── -->
+        <StackPanel Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
 
-                <Label Content="Port:" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbPort"
-                         Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
-                         Width="55" VerticalAlignment="Center"
-                         IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+            <!-- Connection and actions; the actions move to their own line in a narrow window -->
+            <WrapPanel Margin="6,4,6,0">
+                <StackPanel Orientation="Horizontal">
+                    <Label Content="_IP:" Target="{Binding ElementName=tbIp}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="tbIp" Width="110">
+                        <TextBox.Style>
+                            <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+                                <Setter Property="Text" Value="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
+                                <Setter Property="IsEnabled" Value="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding AddressError}" Value="">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBox.Style>
+                    </TextBox>
+                    <Label Content="_Port:" Target="{Binding ElementName=tbPort}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="tbPort" Width="48">
+                        <TextBox.Style>
+                            <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+                                <Setter Property="Text" Value="{Binding Port, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
+                                <Setter Property="IsEnabled" Value="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PortError}" Value="">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBox.Style>
+                    </TextBox>
+                    <Button Content="{Binding ConnectLabel}" Command="{Binding ToggleConnectCommand}"
+                            Style="{StaticResource BarButton}" MinWidth="82"/>
 
-                <!-- Connect toggle: IsChecked is OneWay — only the Command changes state -->
-                <ToggleButton Content="{Binding ConnectLabel}"
-                              IsChecked="{Binding IsConnectionRequested, Mode=OneWay}"
-                              Command="{Binding ToggleConnectCommand}"
-                              Width="90" VerticalAlignment="Center" Margin="4,0"/>
+                    <!-- State as a word; the dot only supports it -->
+                    <DockPanel Width="136" Margin="10,0,0,0" VerticalAlignment="Center" ToolTip="{Binding ConnectionDetails}">
+                        <Ellipse Width="10" Height="10" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                 Margin="0,1,6,0" StrokeThickness="1.5">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Stroke" Value="#6B6B6B"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRetrying}" Value="True">
+                                            <Setter Property="Stroke" Value="{StaticResource ErrorBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                            <Setter Property="Stroke" Value="#107C10"/>
+                                            <Setter Property="Fill" Value="#107C10"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsConnectionRequested}" Value="False">
+                                            <Setter Property="Stroke" Value="#6B6B6B"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding ConnectionState, NotifyOnTargetUpdated=True}"
+                                   Binding.TargetUpdated="LiveText_TargetUpdated" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                </StackPanel>
 
-                <Separator/>
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="{Binding UsbDriveLabel}" Command="{Binding ExportCommand}"
+                            Style="{StaticResource BarButton}"
+                            ToolTip="Protokoll auf den USB-Stick kopieren"/>
+                    <Button Content="Liste leeren" Click="BtClear_Click"
+                            Style="{StaticResource BarButton}"
+                            ToolTip="Einträge aus der Liste entfernen, sie bleiben in der Protokolldatei"/>
+                    <Button x:Name="btExtras" Content="Extras" Click="BtExtras_Click"
+                            Style="{StaticResource BarButton}">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="extrasMenu" Placement="Bottom">
+                                <MenuItem Header="Datum anzeigen" IsCheckable="True"
+                                          IsChecked="{Binding Data.ShowDate, Source={StaticResource Proxy}}"/>
+                                <Separator/>
+                                <MenuItem Header="Importieren…" Click="MiImport_Click"/>
+                                <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </StackPanel>
+            </WrapPanel>
 
-                <!-- Explicit default style: otherwise the ToolBar draws the box as a flat button -->
-                <CheckBox Content="Datum"
-                          Style="{StaticResource {x:Type CheckBox}}"
-                          IsChecked="{Binding ShowDate}"
-                          VerticalAlignment="Center" Margin="4,0"/>
+            <!-- What is wrong with the address or port; takes no space otherwise -->
+            <TextBlock Text="{Binding InputError, NotifyOnTargetUpdated=True}" Margin="12,4,12,0"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Assertive">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding InputError}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
 
-                <Separator/>
-
-                <!-- Search -->
-                <Label Content="Suchen:" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbSearch"
-                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                         Width="180" VerticalAlignment="Center"
-                         ToolTip="Suchtext eingeben…"/>
-
+            <!-- Search -->
+            <StackPanel Orientation="Horizontal" Margin="6">
+                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
+                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
                 <ComboBox x:Name="cbSearchScope"
                           SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                          Width="80" VerticalAlignment="Center" Margin="4,0">
+                          AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
                     <ComboBoxItem Content="Alle"/>
                     <ComboBoxItem Content="Hinzugefügt"/>
                     <ComboBoxItem Content="Zeit"/>
                     <ComboBoxItem Content="Text"/>
                     <ComboBoxItem Content="Typ"/>
                 </ComboBox>
-            </ToolBar>
-        </ToolBarTray>
+            </StackPanel>
+        </StackPanel>
 
         <!-- ── Log list ─────────────────────────────────────────────────── -->
         <ListView x:Name="lvLog"
                   Grid.Row="1"
                   ItemsSource="{Binding FilteredEntries}"
+                  ItemContainerStyle="{StaticResource LogRow}"
+                  AutomationProperties.Name="Protokoll"
                   VirtualizingPanel.IsVirtualizing="True"
                   VirtualizingPanel.VirtualizationMode="Recycling"
                   VirtualizingPanel.CacheLength="10"
@@ -110,6 +246,15 @@
                     <GridViewColumn x:Name="colText" Header="Text"
                                     DisplayMemberBinding="{Binding Text}"
                                     Width="280"/>
+                    <GridViewColumn Header="Daten" Width="76">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <!-- Not a tab stop: Enter on the row does the same -->
+                                <Button Style="{StaticResource DataLink}" Click="BtData_Click"
+                                        Visibility="{Binding HasData, Converter={StaticResource BoolToVisConverter}}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                     <GridViewColumn Header="Typ"
                                     DisplayMemberBinding="{Binding EntryTypeLabel}"
                                     Width="110"/>
@@ -149,37 +294,56 @@
                        Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
         </Border>
 
+        <TextBlock Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20"
+                   TextWrapping="Wrap" IsHitTestVisible="False"
+                   Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
+                   Visibility="{Binding IsListEmpty, Converter={StaticResource BoolToVisConverter}}">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Text" Value="Noch keine Einträge."/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsConnectionRequested}" Value="False">
+                            <Setter Property="Text" Value="Noch keine Einträge. IP und Port eingeben und „Verbinden“ wählen."/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
         <!-- ── Bottom bar ──────────────────────────────────────────────── -->
-        <Grid Grid.Row="3" Margin="4,2">
+        <Grid Grid.Row="3" Margin="6,3">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-            <!-- Log file path -->
-            <DockPanel Grid.Column="0">
-                <Label Content="Protokolldatei:" DockPanel.Dock="Left" VerticalAlignment="Center"/>
-                <Button Content="…" DockPanel.Dock="Right" Width="24" Margin="2,2,0,2"
-                        ToolTip="Logdatei auswählen" Click="BtLogFile_Click"/>
-                <TextBox Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
-                         VerticalAlignment="Center"
-                         ToolTip="{Binding LogFilePath}"/>
-            </DockPanel>
+            <Label Content="Protokoll_datei:" Target="{Binding ElementName=tbLogFile}" VerticalAlignment="Center"/>
+            <TextBox x:Name="tbLogFile" Grid.Column="1" Style="{StaticResource InputBox}"
+                     Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
+                     ToolTip="{Binding LogFilePath}"/>
+            <Button Grid.Column="2" Content="…" Width="26" Margin="4,0,0,0" VerticalAlignment="Center"
+                    AutomationProperties.Name="Protokolldatei auswählen"
+                    ToolTip="Protokolldatei auswählen" Click="BtLogFile_Click"/>
 
-            <!-- Export/Clear button -->
-            <Button Grid.Column="1"
-                    Content="{Binding UsbDriveLabel}"
-                    Command="{Binding ExportAndClearCommand}"
-                    Width="100" Margin="4,2"
-                    ToolTip="Liste leeren und das Protokoll auf den angezeigten USB-Stick kopieren"/>
-
-            <!-- Status -->
-            <StatusBar Grid.Column="2" MinWidth="160">
-                <StatusBarItem>
-                    <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center"/>
-                </StatusBarItem>
-            </StatusBar>
+            <!-- Result of the last action on its own line, so a long text doesn't push the file name away -->
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="5,3,5,1" TextWrapping="Wrap"
+                       Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusText}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </Grid>
     </Grid>
 </Window>
