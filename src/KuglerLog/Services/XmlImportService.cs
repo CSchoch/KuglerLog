@@ -187,12 +187,14 @@ public static class XmlImportService
     private static async Task<LogEntry> BuildEntryAsync(
         ImportRecord rec, bool showDate, Func<int, byte[], Task<string>> decoder)
     {
-        string data = "";
-        if (rec.DataType == 1) // E_DATA; other records have no data
-            data = await decoder(rec.BinaryDataType, rec.BinaryData);
+        var deviceTime = rec.Date.Date + rec.TimeOfDay;
+        if (rec.DataType != 1) // only E_DATA records have data
+            return LogEntry.Create(DateTime.Now, deviceTime, rec.Description, "",
+                                   2, EntryType.Controller, showDate);
 
-        return LogEntry.Create(DateTime.Now, rec.Date.Date + rec.TimeOfDay, rec.Description, data,
-                               2, EntryType.Controller, showDate);
+        string data = await decoder(rec.BinaryDataType, rec.BinaryData);
+        return LogEntry.Create(DateTime.Now, deviceTime, rec.Description, data,
+                               2, EntryType.Controller, showDate, rec.BinaryDataType, rec.BinaryData);
     }
 
     private sealed class ImportRecord

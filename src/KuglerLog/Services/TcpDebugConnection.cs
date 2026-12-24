@@ -254,7 +254,7 @@ public sealed class TcpDebugConnection : IDisposable
             bool isResend = seq != 0 && _recentTelegrams.Any(t => telegram.AsSpan().SequenceEqual(t));
             if (!isResend)
             {
-                var entry = await ParseTelegramAsync(telegramType, payload);
+                var entry = await ParseTelegramAsync(telegramType, payload, telegram);
                 EntryReceived?.Invoke(this, entry);
                 EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
                 _recentTelegrams.Enqueue(telegram);
@@ -286,7 +286,7 @@ public sealed class TcpDebugConnection : IDisposable
 
     // ── Telegram parsers ──────────────────────────────────────────────────────
 
-    private async Task<LogEntry> ParseTelegramAsync(int type, byte[] payload)
+    private async Task<LogEntry> ParseTelegramAsync(int type, byte[] payload, byte[] telegram)
     {
         try
         {
@@ -294,7 +294,7 @@ public sealed class TcpDebugConnection : IDisposable
             {
                 1 => ParseType01(payload),
                 2 => ParseType02(payload),
-                3 => await ParseType03Async(payload),
+                3 => await ParseType03Async(payload, telegram),
                 4 => ParseType04(payload),
                 _ => throw new InvalidDataException($"Unbekannter Telegrammtyp {type}")
             };
@@ -349,7 +349,7 @@ public sealed class TcpDebugConnection : IDisposable
     /// The binary data is formatted by <see cref="DataDecoder"/>. Without decoded text it stays
     /// empty, as in Delphi; the bytes are in the raw entry.
     /// </summary>
-    private async Task<LogEntry> ParseType03Async(byte[] p)
+    private async Task<LogEntry> ParseType03Async(byte[] p, byte[] telegram)
     {
         int timeMs     = ByteHelper.ReadInt32LE(p, 0);
         int dateVal    = ByteHelper.ReadInt32LE(p, 5);
@@ -361,7 +361,10 @@ public sealed class TcpDebugConnection : IDisposable
 
         string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
 
-        return LogEntry.Create(DateTime.Now, devTime, text, data, 3, EntryType.Controller, _showDate);
+        // Part of the telegram that the raw entry keeps anyway, so it takes no extra memory
+        var dataBytes = telegram.AsMemory(HEADER_SIZE + 94, 1355);
+        return LogEntry.Create(DateTime.Now, devTime, text, data, 3, EntryType.Controller, _showDate,
+                               dtype, dataBytes);
     }
 
     /// <summary>Type 04: same as Type01 + 2 spare bytes (Adept format)</summary>

@@ -24,6 +24,7 @@ public partial class MainWindow : Window
         _usb.UsbRemoved += (_, d) => vm.OnUsbRemoved(d);
 
         vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
+        vm.IsListInUse = () => !FollowsNewest;
 
         _allColumns = ((GridView)lvLog.View).Columns.ToList();
         // Also when the user drags another column

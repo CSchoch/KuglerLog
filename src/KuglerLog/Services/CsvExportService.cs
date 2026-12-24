@@ -7,13 +7,20 @@ namespace KuglerLog.Services;
 
 /// <summary>
 /// CSV log export with rolling file support.
-/// Format as in the Delphi version, one line per entry, always with date and milliseconds:
+/// One line per entry as in the Delphi version, always with date and milliseconds:
 ///   added;deviceTime;text[;data line 1;data line 2;...]
+/// Lines starting with '#' (after spaces) hold what does not fit in there. They belong to the entry above:
+///   # Art: Programm, Fehler        entry type, only if it is not just "Steuerung"
+///   # Rohdaten Typ 7: 0000484103   type and bytes of a data message, without the zeros at the end
+/// Entry lines always start with a digit, so the two can't be confused.
 /// Rolling: rotate when file exceeds MaxFileSizeBytes. Keep MaxFileCount files.
 /// </summary>
 public sealed class CsvExportService
 {
     public const long MaxFileSizeBytes = 500L * 1024 * 1024; // 500 MB
+
+    private const string Header = "# KuglerLog-Protokoll, Format 2\r\n# Hinzugefügt;Zeit;Text;Daten\r\n";
+    private const string DetailPrefix = "    # ";
 
     private string _logFilePath = "";
     private int _maxFileCount = 4;
@@ -72,9 +79,12 @@ public sealed class CsvExportService
 
         using var stream = OpenLogFile();
         var encoding = DetectEncoding(stream);
-        long oldLength = stream.Seek(0, SeekOrigin.End);
+        long oldLength = stream.Length;
 
         var text = new StringBuilder();
+        if (oldLength == 0) text.Append(Header);
+        else if (!EndsWithNewLine(stream, encoding)) text.Append("\r\n"); // cut off by a power failure
+        stream.Seek(0, SeekOrigin.End);
         foreach (var entry in entries) text.Append(FormatLine(entry));
         try
         {
@@ -118,9 +128,19 @@ public sealed class CsvExportService
         Span<byte> start = stackalloc byte[2];
         if (stream.ReadAtLeast(start, 2, throwOnEndOfStream: false) < 2) return Encoding.UTF8;
 
-        // Every line starts with a digit or ';', so in UTF-16 the second byte is zero
+        // Every line starts with an ASCII character, so in UTF-16 the second byte is zero
         bool isUtf16 = start[1] == 0 || (start[0] == 0xFF && start[1] == 0xFE);
         return isUtf16 ? new UnicodeEncoding(bigEndian: false, byteOrderMark: false) : Encoding.UTF8;
+    }
+
+    private static bool EndsWithNewLine(FileStream stream, Encoding encoding)
+    {
+        byte[] newLine = encoding.GetBytes("\n");
+        if (stream.Length < newLine.Length) return false;
+        stream.Seek(-newLine.Length, SeekOrigin.End);
+        var end = new byte[newLine.Length];
+        stream.ReadExactly(end);
+        return end.AsSpan().SequenceEqual(newLine);
     }
 
     // ── Rotation ──────────────────────────────────────────────────────────────
@@ -215,7 +235,18 @@ public sealed class CsvExportService
         string data = entry.Data.ReplaceLineEndings("\n").TrimEnd('\n');
         if (data != "")
             foreach (string part in data.Split('\n')) line.Append(';').Append(EscapeCsvField(part));
-        return line.Append("\r\n").ToString();
+        line.Append("\r\n");
+
+        if (entry.EntryType != EntryType.Controller)
+            line.Append(DetailPrefix).Append("Art: ").Append(entry.EntryTypeLabel).Append("\r\n");
+        if (!entry.DataBytes.IsEmpty)
+        {
+            var bytes = entry.DataBytes.Span;
+            int length = Math.Max(1, bytes.LastIndexOfAnyExcept((byte)0) + 1);
+            line.Append(DetailPrefix).Append("Rohdaten Typ ").Append(entry.DataType).Append(": ")
+                .Append(Convert.ToHexString(bytes[..length])).Append("\r\n");
+        }
+        return line.ToString();
     }
 
     private static string EscapeCsvField(string s)

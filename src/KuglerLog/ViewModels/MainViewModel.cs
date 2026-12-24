@@ -18,17 +18,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly CsvExportService   _csv     = new();
     private readonly DecoderScriptService _decoder = new();
 
-    // ── Master data (all entries, never filtered) ─────────────────────────────
+    // ── Master data (newest entries, never filtered; the log file has all of them) ──
 
     // Accessed only from the UI thread (all mutations go through Dispatcher.InvokeAsync),
     // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
     private readonly List<LogEntry> _allEntries     = new();
     private readonly object         _allEntriesLock = new();
-    private const int MaxEntries = 500_000;
+    private int _maxEntries = 20_000;
+
+    /// <summary>
+    /// True while the user reads older entries. Removing entries would then drop the selection and
+    /// move the list, so it waits until the list is several times too long.
+    /// </summary>
+    public Func<bool> IsListInUse { get; set; } = () => false;
+    private const int InUseFactor = 5;
 
     // Entries not yet in the log file. Normally empty, because every entry is written as it
     // arrives; fills up only while the file cannot be written. UI thread only.
     private readonly Queue<LogEntry> _unsaved = new();
+    private const int MaxUnsaved = 50_000;
     private bool _saveFailed;
 
     // ── Bound collections ─────────────────────────────────────────────────────
@@ -251,7 +259,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (var entry in entries)
             if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
         bool saved = SaveUnsaved();
-        while (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
+        while (_unsaved.Count > MaxUnsaved) _unsaved.Dequeue();
 
         foreach (var entry in entries) ShowEntry(entry);
         ReportSaveState(saved);
@@ -264,9 +272,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
         {
             _allEntries.Add(entry);
-            if (_allEntries.Count > MaxEntries)
+            if (_allEntries.Count > _maxEntries
+                && (_allEntries.Count > _maxEntries * InUseFactor || !IsListInUse()))
             {
-                _allEntries.RemoveRange(0, 50_000);
+                // Some more than needed, because the whole visible list is rebuilt each time
+                _allEntries.RemoveRange(0, _allEntries.Count - _maxEntries * 9 / 10);
                 trimmed = true;
             }
         }
@@ -456,6 +466,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (args.Port.HasValue)                      Port              = args.Port.Value;
         if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
         if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
+        if (args.RowCount.HasValue)                  _maxEntries       = Math.Clamp(args.RowCount.Value, 1_000, 500_000);
         _ = StartAsync(args);
     }
 
@@ -504,6 +515,7 @@ public sealed class AppArgs
         -Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel
         -Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript
         -FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien
+        -RowCount gefolgt von einem Leerzeichen und der Anzahl der Zeilen in der Liste (Standard 20000)
         """;
 
     public bool    ShowHelp    { get; set; }
@@ -514,6 +526,7 @@ public sealed class AppArgs
     public string? WindowTitle { get; set; }
     public string? DecoderPath { get; set; }
     public int?    FileCount   { get; set; }
+    public int?    RowCount    { get; set; }
 
     public static AppArgs Parse(string[] args)
     {
@@ -528,6 +541,7 @@ public sealed class AppArgs
                 case "-name"      when i + 1 < args.Length: result.WindowTitle = args[++i]; break;
                 case "-decoder"   when i + 1 < args.Length: result.DecoderPath = args[++i]; break;
                 case "-filecount" when i + 1 < args.Length: result.FileCount   = int.TryParse(args[++i], out int f) ? f : null; break;
+                case "-rowcount"  when i + 1 < args.Length: result.RowCount    = int.TryParse(args[++i], out int r) ? r : null; break;
                 case "?" or "-?" or "/?":                    result.ShowHelp    = true; break;
                 case "-autoconnect":                         result.AutoConnect = true; break;
             }
