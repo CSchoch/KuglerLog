@@ -139,6 +139,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel()
     {
+        Bookmarks = new BookmarkList(_csv.SaveBookmark);
         ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
@@ -259,6 +260,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public int ListCount => _allEntries.Count;
 
+    /// <summary>Bookmarks that were set since the start of the program.</summary>
+    public BookmarkList Bookmarks { get; }
+
+    /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
+    public List<LogEntry> GetEntries() => [.. _allEntries];
+
     /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
     private async Task CopyToUsbAsync(char drive)
     {
@@ -312,7 +319,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, text.ReplaceLineEndings(" "), details, 0,
                                  isError ? EntryType.App | EntryType.Error : EntryType.App, ShowDate));
 
-    private void AddEntry(LogEntry entry) => AddEntries([entry]);
+    internal void AddEntry(LogEntry entry) => AddEntries([entry]);
 
     /// <summary>Adds entries and saves them together, which is much faster for an import.</summary>
     private void AddEntries(IReadOnlyList<LogEntry> entries)

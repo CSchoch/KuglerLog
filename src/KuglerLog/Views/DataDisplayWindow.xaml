@@ -6,13 +6,23 @@
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
     <Grid Margin="4">
-        <TextBox Text="{Binding Content, Mode=OneWay}"
+        <TextBox x:Name="tbData" Text="{Binding Content, Mode=OneWay}"
                  IsReadOnly="True"
                  FontFamily="Courier New"
                  FontSize="12"
                  HorizontalScrollBarVisibility="Auto"
                  VerticalScrollBarVisibility="Auto"
                  TextWrapping="NoWrap"
-                 AcceptsReturn="True"/>
+                 AcceptsReturn="True"
+                 ContextMenuOpening="TbData_ContextMenuOpening">
+            <TextBox.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="miCurve" Header="Als Kurve anzeigen" Click="MiCurve_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Kopieren" Command="ApplicationCommands.Copy"/>
+                    <MenuItem Header="Alles auswählen" Command="ApplicationCommands.SelectAll"/>
+                </ContextMenu>
+            </TextBox.ContextMenu>
+        </TextBox>
     </Grid>
 </Window>
