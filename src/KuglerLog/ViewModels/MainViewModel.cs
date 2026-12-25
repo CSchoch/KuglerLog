@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -54,6 +55,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _filterBinary; // raw telegram bytes, hidden as in Delphi
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
+
+    /// <summary>Search text to mark in the "Text" column; empty if that column is not searched.</summary>
+    [ObservableProperty] private string _highlightText = "";
+
+    /// <summary>How many entries are visible and what hides the others; empty if nothing is hidden.</summary>
+    [ObservableProperty] private string _filterInfo = "";
+
+    /// <summary>Shown in the empty list if the filter hides everything, otherwise empty.</summary>
+    [ObservableProperty] private string _noMatchInfo = "";
+
+    private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
 
     private readonly DispatcherTimer _searchDebounceTimer;
     private CancellationTokenSource? _filterCts;
@@ -143,7 +155,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // Search debounce (500ms)
         _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _searchDebounceTimer.Tick += (_, _) => { _searchDebounceTimer.Stop(); _ = ApplyFilterAsync(); };
+        _searchDebounceTimer.Tick += (_, _) => _ = ApplyFilterAsync();
 
         // TCP events
         _tcp.EntryReceived           += OnEntryReceived;
@@ -252,12 +264,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         lock (_allEntriesLock)
             _allEntries.Clear();
+        _binaryCount = 0;
         FilteredEntries.Clear();
         IsListEmpty = true;
         StatusText  = "";
+        UpdateFilterInfo();
     }
 
-    public int ListCount => _allEntries.Count;
+    /// <summary>Entries in the list, without the raw telegrams as long as their type is switched off.</summary>
+    public int ListCount => FilterBinary ? _allEntries.Count : _allEntries.Count - _binaryCount;
+    private int _binaryCount;
 
     /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
     public List<LogEntry> GetEntries() => [.. _allEntries];
@@ -337,11 +353,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
         {
             _allEntries.Add(entry);
+            if (entry.EntryType.HasFlag(EntryType.Binary)) _binaryCount++;
             if (_allEntries.Count > ListRows
                 && (_allEntries.Count > ListRows * InUseFactor || !IsListInUse()))
             {
                 // Some more than needed, because the whole visible list is rebuilt each time
-                _allEntries.RemoveRange(0, _allEntries.Count - ListRows * 9 / 10);
+                RemoveOldest(ListRows * 9 / 10);
                 trimmed = true;
             }
         }
@@ -351,6 +368,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             FilteredEntries.Add(entry);
 
         if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
+        else UpdateFilterInfoSoon();
+    }
+
+    private void RemoveOldest(int rowsToKeep)
+    {
+        _allEntries.RemoveRange(0, _allEntries.Count - rowsToKeep);
+        _binaryCount = _allEntries.Count(e => e.EntryType.HasFlag(EntryType.Binary));
     }
 
     /// <summary>Changes the number of rows that the list keeps and remembers it for the next start.</summary>
@@ -363,7 +387,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (_allEntries.Count <= ListRows) return;
         lock (_allEntriesLock)
-            _allEntries.RemoveRange(0, _allEntries.Count - ListRows);
+            RemoveOldest(ListRows);
         _ = ApplyFilterAsync();
     }
 
@@ -388,8 +412,69 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private EntryFilter CurrentFilter() =>
         new(FilterController, FilterBinary, FilterApp, FilterError, SearchText, SearchScope);
 
+    /// <summary>Shows everything again. Raw telegrams stay as they are, because they are hidden by default.</summary>
+    [RelayCommand]
+    private void ResetFilter()
+    {
+        FilterController = FilterApp = FilterError = true;
+        SearchScope      = SearchScope.All;
+        ClearSearch();
+    }
+
+    /// <summary>Empties the search box and doesn't wait for more input.</summary>
+    public void ClearSearch()
+    {
+        SearchText = "";
+        _ = ApplyFilterAsync();
+    }
+
+    private bool _filterInfoPending;
+
+    /// <summary>Counts once after all pending entries, not for every single one.</summary>
+    private void UpdateFilterInfoSoon()
+    {
+        if (_filterInfoPending) return;
+        _filterInfoPending = true;
+        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _filterInfoPending = false;
+            UpdateFilterInfo();
+        });
+    }
+
+    private void UpdateFilterInfo()
+    {
+        var hiddenTypes = new List<string>();
+        if (!FilterController) hiddenTypes.Add("Steuerung");
+        if (!FilterApp)        hiddenTypes.Add("Programm");
+        if (!FilterError)      hiddenTypes.Add("Fehler");
+
+        var reasons = new List<string>();
+        if (hiddenTypes.Count > 0) reasons.Add("ohne " + string.Join(", ", hiddenTypes));
+        if (SearchText != "")
+        {
+            string column = SearchScope switch
+            {
+                SearchScope.Added => " in Hinzugefügt",
+                SearchScope.Time  => " in Zeit",
+                SearchScope.Text  => " in Text",
+                SearchScope.Type  => " in Typ",
+                _                 => ""
+            };
+            reasons.Add($"Suche „{SearchText}“{column}");
+        }
+
+        int visible = FilteredEntries.Count, all = ListCount;
+        FilterInfo  = reasons.Count == 0 ? ""
+            : $"{visible.ToString("N0", German)} von {all.ToString("N0", German)} Einträgen sichtbar: {string.Join("; ", reasons)}";
+        NoMatchInfo = reasons.Count == 0 || visible > 0 || all == 0 ? ""
+            : "Keine Einträge für diese Filter. "
+              + (all == 1 ? "1 Eintrag ist ausgeblendet." : $"{all.ToString("N0", German)} Einträge sind ausgeblendet.");
+    }
+
     private async Task ApplyFilterAsync()
     {
+        _searchDebounceTimer.Stop();
         _filterCts?.Cancel();
         _filterCts = new CancellationTokenSource();
         var token   = _filterCts.Token;
@@ -420,7 +505,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             if (token.IsCancellationRequested) return; // replaced by a newer filter or cleared
             _arrivedWhileFiltering = null;
+            HighlightText = filter.Scope is SearchScope.All or SearchScope.Text ? filter.Search : "";
             FilteredEntries.ReplaceAll(filtered.Concat(arrived.Where(filter.Matches)));
+            UpdateFilterInfo();
         });
     }
 

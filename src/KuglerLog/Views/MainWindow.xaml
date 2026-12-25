@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:KuglerLog.ViewModels"
         xmlns:local="clr-namespace:KuglerLog"
+        xmlns:helpers="clr-namespace:KuglerLog.Helpers"
         Title="Kugler Log"
         Width="900" Height="560" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -14,6 +15,17 @@
         <Style x:Key="FilterMenuItem" TargetType="MenuItem">
             <Setter Property="IsCheckable" Value="True"/>
         </Style>
+
+        <Style x:Key="FilterCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+        </Style>
+
+        <Style x:Key="InfoBar" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -21,6 +33,7 @@
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
             <RowDefinition Height="*"/>     <!-- log list -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
+            <RowDefinition Height="Auto"/>  <!-- list has stopped following -->
             <RowDefinition Height="Auto"/>  <!-- bottom bar -->
         </Grid.RowDefinitions>
 
@@ -134,22 +147,50 @@
                 </TextBlock.Style>
             </TextBlock>
 
-            <!-- Search -->
-            <StackPanel Orientation="Horizontal" Margin="6">
-                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
-                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="cbSearchScope"
-                          SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                          AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
-                    <ComboBoxItem Content="Alle"/>
-                    <ComboBoxItem Content="Hinzugefügt"/>
-                    <ComboBoxItem Content="Zeit"/>
-                    <ComboBoxItem Content="Text"/>
-                    <ComboBoxItem Content="Typ"/>
-                </ComboBox>
-            </StackPanel>
+            <!-- Search and type filters; the filters move to their own line in a narrow window -->
+            <WrapPanel Margin="6,2,6,4">
+                <StackPanel Orientation="Horizontal" Margin="0,2,18,2">
+                    <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="cbSearchScope"
+                              SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
+                              AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
+                        <ComboBoxItem Content="Alle"/>
+                        <ComboBoxItem Content="Hinzugefügt"/>
+                        <ComboBoxItem Content="Zeit"/>
+                        <ComboBoxItem Content="Text"/>
+                        <ComboBoxItem Content="Typ"/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="5,2,0,2">
+                    <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox Content="Binär"     IsChecked="{Binding FilterBinary}"     Style="{StaticResource FilterCheckBox}"
+                              ToolTip="Rohdaten der Telegramme"/>
+                    <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource FilterCheckBox}"/>
+                </StackPanel>
+            </WrapPanel>
+
+            <!-- What the filter hides; takes no space while everything is visible -->
+            <Border x:Name="filterBar" Padding="6,2">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen und die Suche leeren"/>
+                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+                </DockPanel>
+            </Border>
         </StackPanel>
 
         <!-- ── Log list ─────────────────────────────────────────────────── -->
@@ -187,8 +228,15 @@
                                     Width="150"/>
                     <!-- Takes the remaining width, see FitTextColumn -->
                     <GridViewColumn x:Name="colText" Header="Text"
-                                    DisplayMemberBinding="{Binding Text}"
-                                    Width="280"/>
+                                    Width="280">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock TextTrimming="CharacterEllipsis"
+                                           helpers:SearchHighlight.Text="{Binding Text}"
+                                           helpers:SearchHighlight.Search="{Binding Data.HighlightText, Source={StaticResource Proxy}}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                     <GridViewColumn Header="Daten" Width="76">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
@@ -254,8 +302,37 @@
             </TextBlock.Style>
         </TextBlock>
 
+        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding NoMatchInfo}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock x:Name="tbNoMatch" TextWrapping="Wrap" TextAlignment="Center"
+                       Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
+                       Text="{Binding NoMatchInfo, NotifyOnTargetUpdated=True}"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite"/>
+            <Button Content="Zurücksetzen" Command="{Binding ResetFilterCommand}" Style="{StaticResource BarButton}"
+                    HorizontalAlignment="Center" Margin="0,8,0,0"/>
+        </StackPanel>
+
+        <!-- New entries arrive, but the list stays where the user reads -->
+        <Border x:Name="pausedBar" Grid.Row="3" Style="{StaticResource InfoBar}" Padding="6,2" Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                        Click="BtNewest_Click"/>
+                <TextBlock x:Name="tbPaused" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </Border>
+
         <!-- ── Bottom bar ──────────────────────────────────────────────── -->
-        <Grid Grid.Row="3" Margin="6,3">
+        <Grid Grid.Row="4" Margin="6,3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>

@@ -197,6 +197,10 @@ public sealed class MainViewModelTests : IDisposable
             vm.FilterApp = false;
             await WaitForTexts(vm);
             vm.AddMessage("versteckt", isError: false);
+            vm.FilterError = true;
+            await WaitForTexts(vm, "Fehler im Test"); // doesn't depend on "Programm"
+            vm.FilterError = false;
+            await WaitForTexts(vm);
             Assert.Empty(vm.FilteredEntries);
             vm.FilterApp = vm.FilterController = vm.FilterError = true;
             vm.FilterBinary = false;
@@ -208,6 +212,59 @@ public sealed class MainViewModelTests : IDisposable
             await WaitForTexts(vm);
         }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
     }
+
+    [Fact]
+    public async Task Filter_says_what_it_hides_and_can_be_reset()
+    {
+        using var plc = new SimulatedPlc();
+        await Test(async vm =>
+        {
+            await plc.AcceptAsync();
+            await plc.SendAndReadAckAsync(Telegram.Type02(1, "Wiegen", Time));
+            vm.AddMessage("Störung", isError: true);
+            await Ui.Idle();
+            Assert.Equal(("", ""), (vm.FilterInfo, vm.NoMatchInfo));
+            Assert.Equal(3, vm.ListCount); // without the raw telegram
+
+            vm.FilterApp = false;
+            await Wait.Until(() => vm.FilterInfo == "2 von 3 Einträgen sichtbar: ohne Programm", "type");
+            vm.AddMessage("versteckt", isError: false); // counted although the list doesn't change
+            await Wait.Until(() => vm.FilterInfo == "2 von 4 Einträgen sichtbar: ohne Programm", "hidden entry");
+
+            vm.SearchText = "wie";
+            await Wait.Until(() => vm.FilterInfo == "1 von 4 Einträgen sichtbar: ohne Programm; Suche „wie“", "search");
+            Assert.Equal("wie", vm.HighlightText);
+
+            vm.FilterController = vm.FilterError = false;
+            await Wait.Until(() => vm.NoMatchInfo != "", "nothing found");
+            Assert.Equal("0 von 4 Einträgen sichtbar: ohne Steuerung, Programm, Fehler; Suche „wie“", vm.FilterInfo);
+            Assert.Equal("Keine Einträge für diese Filter. 4 Einträge sind ausgeblendet.", vm.NoMatchInfo);
+
+            vm.FilterBinary = true;
+            vm.ResetFilterCommand.Execute(null);
+            await Wait.Until(() => vm.FilteredEntries.Count == 5, "all entries");
+            Assert.Equal(("", "", "", ""), (vm.SearchText, vm.FilterInfo, vm.NoMatchInfo, vm.HighlightText));
+            Assert.True(vm.FilterBinary); // hides nothing, so it stays on
+            Assert.Equal(5, vm.ListCount);
+        }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
+    }
+
+    [Theory]
+    [InlineData(SearchScope.Added, "in Hinzugefügt", "")]
+    [InlineData(SearchScope.Time, "in Zeit", "")]
+    [InlineData(SearchScope.Text, "in Text", "xyz")]
+    [InlineData(SearchScope.Type, "in Typ", "")]
+    public Task Filter_names_the_searched_column(SearchScope scope, string column, string highlight) => Test(async vm =>
+    {
+        vm.AddMessage("a", false);
+        vm.SearchScope = scope;
+        vm.SearchText  = "xyz";
+        await Wait.Until(() => vm.NoMatchInfo == "Keine Einträge für diese Filter. 1 Eintrag ist ausgeblendet.", "nothing found");
+        Assert.Equal($"0 von 1 Einträgen sichtbar: Suche „xyz“ {column}", vm.FilterInfo);
+        Assert.Equal(highlight, vm.HighlightText);
+        vm.ClearList();
+        Assert.Equal("", vm.NoMatchInfo); // the list is empty for another reason
+    });
 
     [Fact]
     public Task Entries_that_arrive_while_filtering_are_not_lost() => Test(async vm =>

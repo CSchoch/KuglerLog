@@ -143,6 +143,147 @@ public sealed class MainWindowTests : IDisposable
         other.Close();
     });
 
+    // ── Bar that tells that the list has stopped ──────────────────────────────
+
+    [Fact]
+    public Task Bar_counts_new_entries_while_the_list_is_stopped() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        Scroller(window).ScrollToVerticalOffset(10);
+        await Ui.Idle();
+        Assert.False(window.pausedBar.IsVisible); // nothing is missed yet
+
+        await AddMessages(vm, 1, "neu");
+        Assert.True(window.pausedBar.IsVisible);
+        Assert.Equal("Anzeige angehalten, 1 neuer Eintrag. Das Protokoll läuft weiter.", window.tbPaused.Text);
+        await AddMessages(vm, 3, "Neu");
+        Assert.StartsWith("Anzeige angehalten, 4 neue Einträge.", window.tbPaused.Text);
+        Assert.Equal(10, Scroller(window).VerticalOffset);
+
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.True(IsAtEnd(window));
+        Assert.False(window.pausedBar.IsVisible);
+        await AddMessages(vm, 1);
+        Assert.True(IsAtEnd(window));
+    });
+
+    [Fact]
+    public Task Bar_ends_the_stop_that_a_click_in_the_list_has_caused() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        window.lvLog.SelectedIndex = 199;
+        ((ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(199)).Focus();
+        await AddMessages(vm, 50);
+        Assert.True(window.pausedBar.IsVisible);
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.False(window.pausedBar.IsVisible);
+        Assert.True(IsAtEnd(window));
+    });
+
+    [Fact]
+    public Task Bar_goes_away_when_the_user_scrolls_to_the_end() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        Scroller(window).ScrollToVerticalOffset(10);
+        await Ui.Idle();
+        await AddMessages(vm, 5);
+        Assert.True(window.pausedBar.IsVisible);
+        Scroller(window).ScrollToEnd();
+        await Ui.Idle();
+        Assert.False(window.pausedBar.IsVisible);
+    });
+
+    [Fact]
+    public Task Bar_counts_again_after_a_filter() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        window.lvLog.Focus();
+        await Task.Delay(20); // the new entries get a later time
+        await AddMessages(vm, 2, "neu");
+        await AddMessages(vm, 3, "anders");
+        Assert.Contains("5 neue", window.tbPaused.Text);
+        vm.SearchText = "anders";
+        await Wait.Until(() => window.tbPaused.Text.Contains("3 neue"), "smaller number");
+        vm.SearchText = "Nr.";
+        await Wait.Until(() => !window.pausedBar.IsVisible, "no bar");
+    });
+
+    // ── Shortcuts ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Ctrl_f_goes_to_the_search_and_escape_empties_it() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 3);
+        window.tbSearch.Text = "Nr. 2";
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "search");
+        window.lvLog.Focus();
+        Assert.False(Ui.Press(window.lvLog, Key.F));
+        Ui.WithCtrl(() => Assert.True(Ui.Press(window.lvLog, Key.F)));
+        Assert.True(window.tbSearch.IsKeyboardFocused);
+        Assert.Equal("Nr. 2", window.tbSearch.SelectedText);
+
+        Assert.True(Ui.Press(window.tbSearch, Key.Escape));
+        Assert.Equal("", window.tbSearch.Text);
+        await Wait.Until(() => vm.FilteredEntries.Count == 3, "all entries");
+        Assert.False(Ui.Press(window.tbSearch, Key.Escape));
+    });
+
+    [Fact]
+    public Task Ctrl_c_copies_the_selected_rows() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("a", false);
+        vm.AddMessage("b\tb", true, "x: 1\r\ny: 2\r\n");
+        vm.AddMessage("c", false);
+        await Ui.Idle();
+        var list = window.lvLog;
+        Clipboard.SetText("vorher");
+        Ui.WithCtrl(() => Assert.True(Ui.Press(list, Key.C))); // nothing selected
+        Assert.Equal("vorher", Clipboard.GetText());
+
+        list.SelectedItems.Add(vm.FilteredEntries[1]); // the order of the clicks doesn't matter
+        list.SelectedItems.Add(vm.FilteredEntries[0]);
+        Ui.WithCtrl(() => Ui.Press(list, Key.C));
+        string[] added = vm.FilteredEntries.Select(e => e.AddedFormatted).ToArray();
+        Assert.Equal($"{added[0]}\t\ta\t\tProgramm\r\n{added[1]}\t\tb b\tx: 1; y: 2\t{vm.FilteredEntries[1].EntryTypeLabel}",
+                     Clipboard.GetText());
+        Assert.Equal("2 Zeilen kopiert", vm.StatusText);
+
+        var columns = ((GridView)list.View).Columns;
+        while (columns.Count > 1) columns.RemoveAt(columns[0] == window.colText ? 1 : 0);
+        list.SelectedIndex = 2;
+        Ui.WithCtrl(() => Ui.Press(list, Key.C));
+        Assert.Equal("c", Clipboard.GetText()); // only visible columns
+        Assert.Equal("1 Zeile kopiert", vm.StatusText);
+    });
+
+    [Fact]
+    public Task Copying_says_if_another_program_uses_the_clipboard() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 1);
+        window.lvLog.SelectedIndex = 0;
+        using var opened = new ManualResetEventSlim();
+        using var done   = new ManualResetEventSlim();
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        var other = new Thread(() =>
+        {
+            Assert.True(OpenClipboard(handle));
+            opened.Set();
+            done.Wait();
+            CloseClipboard();
+        });
+        other.Start();
+        opened.Wait();
+        try { Ui.WithCtrl(() => Ui.Press(window.lvLog, Key.C)); }
+        finally { done.Set(); }
+        other.Join();
+        Assert.StartsWith("Kopieren nicht möglich", vm.StatusText);
+    });
+
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+
     // ── Typing in the list ────────────────────────────────────────────────────
 
     [Fact]
@@ -327,6 +468,31 @@ public sealed class MainWindowTests : IDisposable
         Assert.True(vm.FilterBinary);
         Assert.False(vm.FilterError);
         menu.IsOpen = false;
+    });
+
+    [Fact]
+    public Task Checkboxes_and_the_reset_button_change_the_filter() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("abc abc x", false);
+        await Ui.Idle();
+        CheckBox Box(string name) => Ui.Find<CheckBox>(window, b => b.Content as string == name);
+        Assert.False(window.filterBar.IsVisible);
+        Assert.True(Box("Steuerung").IsChecked);
+        Assert.False(Box("Binär").IsChecked);
+
+        Box("Programm").IsChecked = false;
+        await Wait.Until(() => window.tbNoMatch.IsVisible, "hint in the empty list");
+        Assert.True(window.filterBar.IsVisible);
+        Ui.Find<Button>(window.filterBar).Command.Execute(null);
+        await Wait.Until(() => !window.filterBar.IsVisible, "all entries");
+        Assert.True(Box("Programm").IsChecked);
+        Assert.False(window.tbNoMatch.IsVisible);
+
+        window.tbSearch.Text = "ABC";
+        await Wait.Until(() => vm.HighlightText != "", "search");
+        await Ui.Idle();
+        var text = Ui.Find<TextBlock>(window.lvLog, t => t.Inlines.Count > 1);
+        Assert.Equal(["abc", " ", "abc", " x"], text.Inlines.Cast<System.Windows.Documents.Run>().Select(r => r.Text));
     });
 
     [Fact]

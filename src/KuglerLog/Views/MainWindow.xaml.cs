@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
@@ -13,6 +15,8 @@ namespace KuglerLog.Views;
 
 public partial class MainWindow : Window
 {
+    private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
+
     private readonly MainViewModel _vm;
     private readonly Services.UsbDetectionService _usb = new();
 
@@ -25,7 +29,11 @@ public partial class MainWindow : Window
         _usb.UsbArrived += (_, d) => vm.OnUsbArrived(d);
         _usb.UsbRemoved += (_, d) => vm.OnUsbRemoved(d);
 
-        vm.FilteredEntries.CollectionChanged += (_, _) => ScrollToNewest();
+        vm.FilteredEntries.CollectionChanged += (_, e) =>
+        {
+            CountMissed(e);
+            ScrollToNewest();
+        };
         vm.IsListInUse = () => !FollowsNewest;
 
         _allColumns = ((GridView)lvLog.View).Columns.ToList();
@@ -151,6 +159,7 @@ public partial class MainWindow : Window
         bool scrolledByUser = e.ExtentHeightChange == 0 || (e.ExtentHeightChange > 0 && e.VerticalChange < 0);
         if (scrolledByUser && e.VerticalChange != 0)
             _scrolledUp = e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 1;
+        if (FollowsNewest && e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 1) HidePaused();
     }
 
     /// <summary>Scrolls once after all pending changes, not for every single entry.</summary>
@@ -161,9 +170,100 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _scrollPending = false;
-            if (FollowsNewest && lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
+            if (!FollowsNewest) return;
+            HidePaused();
+            if (lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
         });
     }
+
+    // ── Bar that tells that the list has stopped following ────────────────────
+
+    private int _missed; // new entries below the place where the user reads
+    private DateTime _firstMissed;
+
+    private void CountMissed(NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Add)
+        {
+            if (FollowsNewest) return;
+            if (_missed++ == 0) _firstMissed = ((LogEntry)e.NewItems![0]!).Added;
+        }
+        else if (_missed > 0) // another filter, or the list was cleared
+        {
+            _missed = _vm.FilteredEntries.Count(entry => entry.Added >= _firstMissed);
+        }
+        else return;
+
+        if (_missed == 0)
+        {
+            HidePaused();
+            return;
+        }
+        string entries = _missed == 1 ? "1 neuer Eintrag" : $"{_missed.ToString("N0", German)} neue Einträge";
+        tbPaused.Text = $"Anzeige angehalten, {entries}. Das Protokoll läuft weiter.";
+        if (pausedBar.IsVisible) return;
+        pausedBar.Visibility = Visibility.Visible;
+        Announce(tbPaused); // only once, not for every entry
+    }
+
+    private void HidePaused()
+    {
+        _missed = 0;
+        pausedBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void BtNewest_Click(object sender, RoutedEventArgs e)
+    {
+        btNewest.Focus(); // the list doesn't follow while it has the focus
+        _scrolledUp = false;
+        ScrollToNewest();
+    }
+
+    // ── Shortcuts ─────────────────────────────────────────────────────────────
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            tbSearch.Focus();
+            tbSearch.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && tbSearch.IsKeyboardFocused && _vm.SearchText != "")
+        {
+            _vm.ClearSearch();
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Copies the selected rows as they are shown: visible columns, separated by tabs.</summary>
+    private void CopySelectedRows()
+    {
+        if (lvLog.SelectedItems.Count == 0) return;
+        var columns  = ((GridView)lvLog.View).Columns.Select(c => (string)c.Header).ToList();
+        var selected = lvLog.SelectedItems.Cast<LogEntry>().ToHashSet(); // in the order of the clicks
+        var lines    = _vm.FilteredEntries.Where(selected.Contains)
+                          .Select(entry => string.Join('\t', columns.Select(c => CellText(entry, c))));
+        try
+        {
+            Clipboard.SetDataObject(string.Join(Environment.NewLine, lines), copy: true);
+            _vm.StatusText = selected.Count == 1 ? "1 Zeile kopiert" : $"{selected.Count.ToString("N0", German)} Zeilen kopiert";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            _vm.StatusText = "Kopieren nicht möglich, ein anderes Programm verwendet gerade die Zwischenablage. Bitte erneut versuchen.";
+        }
+    }
+
+    private static string CellText(LogEntry entry, string column) => column switch
+    {
+        "Hinzugefügt" => entry.AddedFormatted,
+        "Zeit"        => entry.DeviceTimeFormatted,
+        "Text"        => entry.Text.Replace('\t', ' '),
+        "Daten"       => entry.Data.Trim().ReplaceLineEndings("; ").Replace('\t', ' '), // one line for each entry
+        _             => entry.EntryTypeLabel
+    };
 
     // ── Typing in the list jumps to an entry ──────────────────────────────────
 
@@ -185,6 +285,13 @@ public partial class MainWindow : Window
             // The focus may be on the list or on another row, for example after a menu or a filter
             if (_focusIsNew || Keyboard.FocusedElement == lvLog) FocusSelectedEntry();
             _focusIsNew = false;
+        }
+
+        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            CopySelectedRows();
+            e.Handled = true;
+            return;
         }
 
         if (e.Key == Key.Enter && lvLog.SelectedItem is LogEntry selected)
@@ -402,10 +509,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Tells a screen reader that a text with LiveSetting has changed; WPF doesn't do it itself.</summary>
-    private void LiveText_TargetUpdated(object? sender, DataTransferEventArgs e)
+    private void LiveText_TargetUpdated(object? sender, DataTransferEventArgs e) => Announce((UIElement)e.TargetObject);
+
+    private static void Announce(UIElement text)
     {
         if (!AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
-        UIElementAutomationPeer.CreatePeerForElement((UIElement)e.TargetObject)
+        UIElementAutomationPeer.CreatePeerForElement(text)
             ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
@@ -414,10 +523,9 @@ public partial class MainWindow : Window
     private void BtClear_Click(object sender, RoutedEventArgs e)
     {
         if (_vm.ListCount == 0) return;
-        var german  = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
         int visible = _vm.FilteredEntries.Count, hidden = _vm.ListCount - visible;
-        string entries = visible.ToString("N0", german) + (visible == 1 ? " Eintrag" : " Einträge");
-        if (hidden > 0) entries += $" und {hidden.ToString("N0", german)} ausgeblendete";
+        string entries = visible.ToString("N0", German) + (visible == 1 ? " Eintrag" : " Einträge");
+        if (hidden > 0) entries += $" und {hidden.ToString("N0", German)} ausgeblendete";
         var answer = MessageBox.Show(this,
             $"{entries} aus der Liste entfernen?\n\nIn der Protokolldatei bleibt alles gespeichert.",
             "Liste leeren", MessageBoxButton.OKCancel, MessageBoxImage.Question);
@@ -436,12 +544,11 @@ public partial class MainWindow : Window
 
     private void MiListRows_SubmenuOpened(object sender, RoutedEventArgs e)
     {
-        var german = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
         miListRows.Items.Clear();
         // The current number may be another one, given by -RowCount
         foreach (int rows in ListRowChoices.Append(_vm.ListRows).Distinct().Order())
         {
-            var item = new MenuItem { Header = rows.ToString("N0", german), IsChecked = rows == _vm.ListRows };
+            var item = new MenuItem { Header = rows.ToString("N0", German), IsChecked = rows == _vm.ListRows };
             item.Click += (_, _) => _vm.SetListRows(rows);
             miListRows.Items.Add(item);
         }
