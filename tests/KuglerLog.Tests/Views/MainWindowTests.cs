@@ -63,29 +63,62 @@ public sealed class MainWindowTests : IDisposable
         Assert.Equal(10, Scroller(window).VerticalOffset);
         Assert.True(vm.IsListInUse());
 
-        Scroller(window).ScrollToEnd();
+        Scroller(window).ScrollToEnd(); // only the button starts it again
         await Ui.Idle();
         await AddMessages(vm, 5);
-        Assert.True(IsAtEnd(window));
+        Assert.False(IsAtEnd(window));
 
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.True(IsAtEnd(window));
+        Assert.False(vm.IsListInUse());
         window.Height += 100;
         await Ui.Idle();
         Assert.True(IsAtEnd(window));
     });
 
     [Fact]
-    public Task List_stays_where_it_is_while_it_has_the_focus() => Test(async (window, vm) =>
+    public Task Clicked_entry_stops_the_list_until_the_button_is_clicked() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
-        Ui.MouseDown(window.lvLog);
-        window.lvLog.SelectedIndex = 199;
-        ((ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(199)).Focus();
-        Assert.True(window.lvLog.IsKeyboardFocusWithin);
+        window.lvLog.Focus(); // the focus alone doesn't stop it
+        await AddMessages(vm, 1);
+        Assert.True(IsAtEnd(window));
+
+        window.lvLog.SelectedIndex = 200;
         await AddMessages(vm, 50);
         Assert.False(IsAtEnd(window));
-
         window.tbSearch.Focus();
         await AddMessages(vm, 1);
+        Assert.False(IsAtEnd(window));
+
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.True(IsAtEnd(window));
+
+        // A click on the same entry again stops it too, also on a marked search text in it
+        window.lvLog.ScrollIntoView(vm.FilteredEntries[^1]);
+        vm.HighlightText = "Nr.";
+        await Ui.Idle();
+        var text = Ui.Find<TextBlock>(window.lvLog, t => t.Inlines.Count > 1);
+        text.Inlines.FirstInline.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Assert.True(vm.IsListInUse());
+    });
+
+    [Fact]
+    public Task Date_and_filter_dont_stop_the_list() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        vm.ShowDate = true;
+        await Wait.Until(() => vm.FilteredEntries[0].AddedFormatted.Length == 23, "date");
+        await Ui.Idle();
+        vm.SearchText = "Nr. 1";
+        await Wait.Until(() => vm.FilteredEntries.Count == 111, "search");
+        await Ui.Idle();
+        vm.ClearSearch();
+        await Wait.Until(() => vm.FilteredEntries.Count == 200, "all entries");
+        await AddMessages(vm, 1);
+        Assert.False(vm.IsListInUse());
         Assert.True(IsAtEnd(window));
     });
 
@@ -98,9 +131,6 @@ public sealed class MainWindowTests : IDisposable
         menu.PlacementTarget = window.lvLog;
         menu.IsOpen = true;
         await Wait.Until(() => menu.IsKeyboardFocusWithin, "focus in the menu");
-        await AddMessages(vm, 20);
-        Assert.False(IsAtEnd(window)); // the menu belongs to the list
-
         menu.IsOpen = false;
         await Wait.Until(() => window.lvLog.IsKeyboardFocusWithin, "focus in the list");
 
@@ -109,21 +139,6 @@ public sealed class MainWindowTests : IDisposable
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
         await Ui.Idle();
         Assert.True(window.tbSearch.IsKeyboardFocused);
-    });
-
-    [Fact]
-    public Task Menu_that_loses_the_focus_to_another_control_releases_the_list() => Test(async (window, vm) =>
-    {
-        await AddMessages(vm, 200);
-        window.lvLog.Focus();
-        var menu = window.lvLog.ContextMenu!;
-        menu.IsOpen = true;
-        await Wait.Until(() => menu.IsKeyboardFocusWithin, "focus in the menu");
-        menu.IsOpen = false;
-        window.tbSearch.Focus();
-        await Ui.Idle();
-        await AddMessages(vm, 1);
-        Assert.True(IsAtEnd(window));
     });
 
     [Fact]
@@ -143,78 +158,53 @@ public sealed class MainWindowTests : IDisposable
         other.Close();
     });
 
-    // ── Bar that tells that the list has stopped ──────────────────────────────
+    // ── Line that tells whether the list follows ──────────────────────────────
 
     [Fact]
-    public Task Bar_counts_new_entries_while_the_list_is_stopped() => Test(async (window, vm) =>
+    public Task Line_counts_new_entries_while_the_list_is_stopped() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
+        Assert.Equal("Anzeige folgt den neuesten Einträgen.", window.tbFollow.Text);
+        Assert.False(window.btNewest.IsVisible);
+
         Scroller(window).ScrollToVerticalOffset(10);
         await Ui.Idle();
-        Assert.False(window.pausedBar.IsVisible); // nothing is missed yet
-
+        Assert.Equal("Anzeige angehalten. Das Protokoll läuft weiter.", window.tbFollow.Text);
+        Assert.True(window.btNewest.IsVisible);
         await AddMessages(vm, 1, "neu");
-        Assert.True(window.pausedBar.IsVisible);
-        Assert.Equal("Anzeige angehalten, 1 neuer Eintrag. Das Protokoll läuft weiter.", window.tbPaused.Text);
-        await AddMessages(vm, 3, "Neu");
-        Assert.StartsWith("Anzeige angehalten, 4 neue Einträge.", window.tbPaused.Text);
+        Assert.Equal("Anzeige angehalten, 1 neuer Eintrag. Das Protokoll läuft weiter.", window.tbFollow.Text);
+        await AddMessages(vm, 3, "neu");
+        Assert.StartsWith("Anzeige angehalten, 4 neue Einträge.", window.tbFollow.Text);
         Assert.Equal(10, Scroller(window).VerticalOffset);
 
-        Ui.Click(window.btNewest);
+        Scroller(window).ScrollToEnd(); // now they are visible, but the list stays stopped
         await Ui.Idle();
-        Assert.True(IsAtEnd(window));
-        Assert.False(window.pausedBar.IsVisible);
+        Assert.Equal("Anzeige angehalten. Das Protokoll läuft weiter.", window.tbFollow.Text);
+
+        Ui.Click(window.btNewest);
         await AddMessages(vm, 1);
         Assert.True(IsAtEnd(window));
+        Assert.Equal("Anzeige folgt den neuesten Einträgen.", window.tbFollow.Text);
+        Assert.False(window.btNewest.IsVisible);
     });
 
     [Fact]
-    public Task Bar_ends_the_stop_that_a_click_in_the_list_has_caused() => Test(async (window, vm) =>
+    public Task Line_counts_again_after_a_filter() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
         window.lvLog.SelectedIndex = 199;
-        ((ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(199)).Focus();
-        await AddMessages(vm, 50);
-        Assert.True(window.pausedBar.IsVisible);
-        Ui.Click(window.btNewest);
-        await Ui.Idle();
-        Assert.False(window.pausedBar.IsVisible);
-        Assert.True(IsAtEnd(window));
-    });
-
-    [Fact]
-    public Task Bar_goes_away_when_the_user_scrolls_to_the_end() => Test(async (window, vm) =>
-    {
-        await AddMessages(vm, 200);
-        Scroller(window).ScrollToVerticalOffset(10);
-        await Ui.Idle();
-        await AddMessages(vm, 5);
-        Assert.True(window.pausedBar.IsVisible);
-        Scroller(window).ScrollToEnd();
-        await Ui.Idle();
-        Assert.False(window.pausedBar.IsVisible);
-    });
-
-    [Fact]
-    public Task Bar_counts_again_after_a_filter() => Test(async (window, vm) =>
-    {
-        await AddMessages(vm, 200);
-        window.lvLog.Focus();
         await Task.Delay(20); // the new entries get a later time
         await AddMessages(vm, 2, "neu");
         await AddMessages(vm, 100, "anders");
-        Assert.Contains("102 neue", window.tbPaused.Text);
+        Assert.Contains("102 neue", window.tbFollow.Text);
         vm.SearchText = "anders";
-        await Wait.Until(() => window.tbPaused.Text.Contains("100 neue"), "smaller number");
-        vm.SearchText = "Nr.";
-        await Wait.Until(() => !window.pausedBar.IsVisible, "no bar");
+        await Wait.Until(() => window.tbFollow.Text.Contains("100 neue"), "smaller number");
 
         // While all entries fit into the window, nothing is missed
         vm.SearchText = "neu";
         await Wait.Until(() => vm.FilteredEntries.Count == 2, "search");
-        window.lvLog.Focus();
         await AddMessages(vm, 1, "neu");
-        Assert.False(window.pausedBar.IsVisible);
+        Assert.StartsWith("Anzeige angehalten.", window.tbFollow.Text);
     });
 
     // ── Shortcuts ─────────────────────────────────────────────────────────────

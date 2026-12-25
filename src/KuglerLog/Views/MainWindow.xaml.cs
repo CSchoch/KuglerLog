@@ -79,28 +79,38 @@ public partial class MainWindow : Window
 
     // ── Follow new entries ────────────────────────────────────────────────────
 
-    // As in the Delphi version, the list stays where it is while it has the keyboard focus, which
-    // it gets when an entry is clicked. It follows again when another control or window gets the
-    // focus. Scrolling up without a click (mouse wheel) stops it too, until the end is reached.
-    private bool _scrolledUp;
+    // The list stops as soon as the user reads in it: a click on an entry, moving to one with the
+    // keyboard, or scrolling up. Only "Zu den neuesten" lets it follow the new entries again.
+    private bool _stopped;
     private bool _scrollPending;
 
-    // The menus take the focus from the list while they are open, but still belong to it
+    private bool FollowsNewest => !_stopped;
+
+    private void Stop()
+    {
+        if (_stopped) return;
+        _stopped = true;
+        ShowFollowState();
+        Announce(tbFollow);
+    }
+
+    // The menus take the focus from the list while they are open
     private bool _menuHoldsFocus;
     private bool _focusListOnReturn;
     private bool _focusIsNew; // the list got the focus without a click, and no key was pressed yet
     private bool _clicked;
 
-    // A click puts the focus on the right entry itself, also with several selected entries
     private void LvLog_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        // A click puts the focus on the right entry itself, also with several selected entries
         _clicked    = true;
         _focusIsNew = false;
+
+        // Also for an entry that is selected already. A marked search text is not a control itself.
+        var clicked = e.OriginalSource as DependencyObject;
+        while (clicked is FrameworkContentElement part) clicked = part.Parent;
+        if (clicked is not null && ItemsControl.ContainerFromElement(lvLog, clicked) is ListViewItem) Stop();
     }
-
-    private bool ListHasFocus => lvLog.IsKeyboardFocusWithin || _menuHoldsFocus;
-
-    private bool FollowsNewest => !_scrolledUp && !ListHasFocus;
 
     private void LvLog_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -111,20 +121,15 @@ public partial class MainWindow : Window
         }
         _clicked = false;
         if (lvLog.ContextMenu.IsOpen || columnMenu.IsOpen) _menuHoldsFocus = true;
-        else _scrolledUp = false; // the next new entry scrolls to the end
     }
 
     private void ListMenu_Closed(object sender, RoutedEventArgs e)
     {
         if (!_menuHoldsFocus) return;
+        _menuHoldsFocus = false;
         // Later, because the menu itself moves the focus when it closes. WPF would give it to the
         // window if a filter has replaced the entries meanwhile.
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-        {
-            FocusListIfFree();
-            _menuHoldsFocus = false;
-            if (!ListHasFocus) _scrolledUp = false;
-        });
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusListIfFree);
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -152,15 +157,15 @@ public partial class MainWindow : Window
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         _visibleRows = e.ViewportHeight;
-        if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight) HidePaused(); // the newest entry is visible
+        if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight) ClearMissed(); // the newest entry is visible
         if (e.ViewportHeightChange != 0)
         {
             ScrollToNewest(); // window resized
             return;
         }
-        bool scrolledByUser = e.ExtentHeightChange == 0 || (e.ExtentHeightChange > 0 && e.VerticalChange < 0);
-        if (scrolledByUser && e.VerticalChange != 0)
-            _scrolledUp = e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 1;
+        // The program itself only scrolls down, or up when the list has become shorter
+        if (e.VerticalChange < 0 && e.ExtentHeightChange >= 0
+            && e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 1) Stop();
     }
 
     /// <summary>Scrolls once after all pending changes, not for every single entry.</summary>
@@ -172,52 +177,57 @@ public partial class MainWindow : Window
         {
             _scrollPending = false;
             if (!FollowsNewest) return;
-            HidePaused();
             if (lvLog.Items.Count > 0) lvLog.ScrollIntoView(lvLog.Items[^1]);
         });
     }
 
-    // ── Bar that tells that the list has stopped following ────────────────────
+    // ── Line below the list: does it follow the new entries? ──────────────────
 
-    private int _missed; // new entries below the place where the user reads
+    private int _missed; // entries that arrived below the place where the user reads
     private double _visibleRows;
     private DateTime _firstMissed;
 
     private void CountMissed(NotifyCollectionChangedEventArgs e)
     {
+        bool allVisible = _vm.FilteredEntries.Count <= _visibleRows;
         if (e.Action == NotifyCollectionChangedAction.Add)
         {
-            if (FollowsNewest || _vm.FilteredEntries.Count <= _visibleRows) return;
+            if (FollowsNewest || allVisible) return;
             if (_missed++ == 0) _firstMissed = ((LogEntry)e.NewItems![0]!).Added;
         }
         else if (_missed > 0) // another filter, or the list was cleared
         {
-            _missed = _vm.FilteredEntries.Count(entry => entry.Added >= _firstMissed);
+            _missed = allVisible ? 0 : _vm.FilteredEntries.Count(entry => entry.Added >= _firstMissed);
         }
         else return;
-
-        if (_missed == 0 || _vm.FilteredEntries.Count <= _visibleRows)
-        {
-            HidePaused();
-            return;
-        }
-        string entries = _missed == 1 ? "1 neuer Eintrag" : $"{_missed.ToString("N0", German)} neue Einträge";
-        tbPaused.Text = $"Anzeige angehalten, {entries}. Das Protokoll läuft weiter.";
-        if (pausedBar.IsVisible) return;
-        pausedBar.Visibility = Visibility.Visible;
-        Announce(tbPaused); // only once, not for every entry
+        ShowFollowState();
     }
 
-    private void HidePaused()
+    private void ClearMissed()
     {
+        if (_missed == 0) return;
         _missed = 0;
-        pausedBar.Visibility = Visibility.Collapsed;
+        ShowFollowState();
+    }
+
+    // The line is always there. If it appeared with the first click, it would cover the last entry.
+    private void ShowFollowState()
+    {
+        string entries = _missed switch
+        {
+            0 => "",
+            1 => ", 1 neuer Eintrag",
+            _ => $", {_missed.ToString("N0", German)} neue Einträge"
+        };
+        tbFollow.Text       = _stopped ? $"Anzeige angehalten{entries}. Das Protokoll läuft weiter." : "Anzeige folgt den neuesten Einträgen.";
+        btNewest.Visibility = _stopped ? Visibility.Visible : Visibility.Hidden;
     }
 
     private void BtNewest_Click(object sender, RoutedEventArgs e)
     {
-        btNewest.Focus(); // the list doesn't follow while it has the focus
-        _scrolledUp = false;
+        _stopped = false;
+        _missed  = 0;
+        ShowFollowState();
         ScrollToNewest();
     }
 
@@ -426,6 +436,7 @@ public partial class MainWindow : Window
     private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count == 0 || e.AddedItems[^1] is not LogEntry entry) return;
+        Stop();
         _dataWindow?.ShowEntry(entry);
         if (_traceWindow is not null && _traceEntries.IndexOf(entry) is var row and >= 0) _traceWindow.ShowRow(row);
     }
@@ -470,7 +481,7 @@ public partial class MainWindow : Window
         }
         lvLog.SelectedIndex = index;
         lvLog.ScrollIntoView(entry);
-        _scrolledUp = true; // stays there although new entries arrive
+        Stop(); // also if the entry was selected already
     }
 
     // ── Saved logs ────────────────────────────────────────────────────────────

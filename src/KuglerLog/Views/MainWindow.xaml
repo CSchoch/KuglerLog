@@ -34,7 +34,7 @@
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
             <RowDefinition Height="*"/>     <!-- log list -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
-            <RowDefinition Height="Auto"/>  <!-- list has stopped following -->
+            <RowDefinition Height="Auto"/>  <!-- list follows or has stopped -->
             <RowDefinition Height="Auto"/>  <!-- bottom bar -->
         </Grid.RowDefinitions>
 
@@ -321,16 +321,14 @@
                     HorizontalAlignment="Center" Margin="0,8,0,0"/>
         </StackPanel>
 
-        <!-- New entries arrive, but the list stays where the user reads -->
-        <Border x:Name="pausedBar" Grid.Row="3" Style="{StaticResource InfoBar}" Padding="6,2" Visibility="Collapsed">
-            <DockPanel>
-                <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
-                        Click="BtNewest_Click"/>
-                <TextBlock x:Name="tbPaused" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"
-                           AutomationProperties.LiveSetting="Polite"/>
-            </DockPanel>
-        </Border>
+        <!-- Whether the list follows the new entries; the button is there while it has stopped -->
+        <DockPanel Grid.Row="3" Margin="6,2,6,0">
+            <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                    Visibility="Hidden" Click="BtNewest_Click"/>
+            <TextBlock x:Name="tbFollow" Text="Anzeige folgt den neuesten Einträgen." Margin="5,0,0,0"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
 
         <!-- ── Bottom bar ──────────────────────────────────────────────── -->
         <Grid Grid.Row="4" Margin="6,3">
