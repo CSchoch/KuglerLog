@@ -253,6 +253,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
             _allEntries.Clear();
         FilteredEntries.Clear();
+        _samples.Clear();
+        _sampleValues = 0;
         IsListEmpty = true;
         StatusText  = "";
     }
@@ -325,8 +327,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
         bool saved = SaveUnsaved();
         while (_unsaved.Count > MaxUnsaved) _unsaved.Dequeue();
 
-        foreach (var entry in entries) ShowEntry(entry);
+        foreach (var entry in entries)
+        {
+            if (entry.Samples is null) ShowEntry(entry);
+            else KeepSamples(entry.Text, entry.Samples);
+        }
         ReportSaveState(saved);
+    }
+
+    // ── Samples of a trace ────────────────────────────────────────────────────
+
+    // The newest samples for the curves; the log file has all of them. They are kept outside of the
+    // list, where several groups per second would soon push out the messages. UI thread only.
+    private readonly List<TraceSamples> _samples = [];
+    private int _sampleValues;
+    internal const int MaxSampleValues = 1_000_000; // 4 MB, about 20 minutes with 8 signals every 10 ms
+    private readonly TraceMonitor _traceMonitor = new();
+
+    /// <summary>Copy of the samples in memory, oldest first.</summary>
+    public List<TraceSamples> GetSamples() => [.. _samples];
+
+    private void KeepSamples(string name, TraceSamples samples)
+    {
+        _samples.Add(samples);
+        _sampleValues += samples.Values.Length;
+        if (_sampleValues > MaxSampleValues)
+        {
+            int count = 0;
+            while (_sampleValues > MaxSampleValues / 10 * 9) _sampleValues -= _samples[count++].Values.Length;
+            _samples.RemoveRange(0, count);
+        }
+        foreach (var (text, isError) in _traceMonitor.Check(name, samples).ToList()) AddMessage(text, isError);
     }
 
     private void ShowEntry(LogEntry entry)

@@ -16,4 +16,8 @@ VAR CONSTANT
 	ui_Window_Size              : UINT := 15;         (* Maximale Anzahl gesendeter Telegramme ohne Quittung *)
 	t_Resend_Timeout            : TIME := T#1000ms;   (* Wartezeit ohne Quittung bis zum erneuten Senden *)
 	ui_Receive_Buffer_Size      : UINT := 128;        (* Muss alle Quittungen eines Fensters aufnehmen können *)
+	
+	ui_Trace_Buffer_Size        : UINT := 50;         (* Größe des in der Steuerung gehaltenen Puffers für Trace-Gruppen *)
+	ui_Trace_Max_Signal         : UINT := 7;          (* Höchster Index der Signale eines Trace (8 Signale) *)
+	i_Trace_DataType            : INT := -2;          (* Datentyp der Trace-Gruppen, darf nicht für eigene Daten verwendet werden *)
 END_VAR

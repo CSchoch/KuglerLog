@@ -39,6 +39,34 @@ public sealed class MainViewModelTests : IDisposable
     // ── Connection ────────────────────────────────────────────────────────────
 
     [Fact]
+    public Task Samples_are_saved_but_not_shown_in_the_list() => Test(async vm =>
+    {
+        using var plc = new SimulatedPlc();
+        (vm.IpAddress, vm.Port, vm.FilterBinary) = (SimulatedPlc.Ip, $"{plc.Port}", true);
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        await plc.AcceptAsync();
+        await plc.SendAndReadAckAsync(Telegram.Trace(1, "Achse 1", Time, 3, 0, 1.5f, 2));
+        await plc.SendAndReadAckAsync(Telegram.Trace(2, "Achse 1", Time.AddMilliseconds(20), 3, 2, 2.5f));
+        await WaitForTexts(vm, $"Verbunden mit 127.0.0.1:{plc.Port}", "Trace „Achse 1“ läuft, alle 10 ms: Weg");
+
+        Assert.Equal([1.5f, 2, 2.5f], vm.GetSamples().SelectMany(s => s.Values));
+        Assert.Contains("    # Trace 3 ab Wert 2 alle 10 ms: Weg [m]\r\n    # 2.5\r\n", File.ReadAllText(_log));
+        vm.ClearList();
+        Assert.Empty(vm.GetSamples());
+    });
+
+    [Fact]
+    public Task Only_the_newest_samples_stay_in_memory() => Test(vm =>
+    {
+        const int size = MainViewModel.MaxSampleValues / 10;
+        for (uint i = 0; i <= 10; i++)
+            vm.AddEntry(LogEntry.CreateSamples(Time, "Achse 1",
+                new TraceSamples(Time.AddSeconds(i * size / 1000.0), 1, i * size, 1, [new("Weg", "", false)], new float[size]), false));
+        Assert.Equal(Enumerable.Range(2, 9).Select(i => (uint)i * size), vm.GetSamples().Select(s => s.Number));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Messages_of_the_plc_are_shown_and_saved() => Test(async vm =>
     {
         using var plc = new SimulatedPlc();

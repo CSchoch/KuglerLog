@@ -41,6 +41,15 @@ public sealed class CsvExportServiceTests : IDisposable
     // ── Format ────────────────────────────────────────────────────────────────
 
     [Fact]
+    public void Samples_are_written_as_rows_of_numbers()
+    {
+        var samples = new TraceSamples(Time.AddSeconds(-1), 3, 360, 10, [new("Weg", "mm", false), new("Ein", "", true)], [1.5f, 1, -2, 0]);
+        Assert.True(_csv.Write([LogEntry.CreateSamples(Time, "Achse 1", samples, false)]));
+        Assert.Equal(Header + "24.12.2026 10:20:31:456;24.12.2026 10:20:30:456;Achse 1\r\n    # Art: Steuerung, Binär\r\n"
+                     + "    # Trace 3 ab Wert 360 alle 10 ms: Weg [mm];Ein\r\n    # 1.5;TRUE\r\n    # -2;FALSE\r\n", File.ReadAllText(_log));
+    }
+
+    [Fact]
     public void New_file_starts_with_a_header_and_is_continued()
     {
         Write("eins");

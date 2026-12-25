@@ -28,6 +28,9 @@ public sealed class LogEntry
     public ReadOnlyMemory<byte> DataBytes { get; private init; }
     public int DataType { get; private init; }
 
+    /// <summary>Samples of a trace; null for all other entries.</summary>
+    public TraceSamples? Samples { get; private init; }
+
     public int TelegramType { get; init; }
     public EntryType EntryType { get; init; }
 
@@ -74,6 +77,20 @@ public sealed class LogEntry
         EntryType      = EntryType.Controller | EntryType.Binary,
         AddedFormatted = FormatAdded(added, showDate),
         EntryTypeLabel = BuildTypeLabel(EntryType.Controller | EntryType.Binary)
+    };
+
+    /// <summary>Entry for a group of samples. It is written to the log file, but not shown in the list.</summary>
+    public static LogEntry CreateSamples(DateTime added, string text, TraceSamples samples, bool showDate) => new()
+    {
+        Added               = added,
+        DeviceTime          = samples.First,
+        Text                = text,
+        Samples             = samples,
+        TelegramType        = 3,
+        EntryType           = EntryType.Controller | EntryType.Binary,
+        AddedFormatted      = FormatAdded(added, showDate),
+        DeviceTimeFormatted = FormatDeviceTime(samples.First, showDate),
+        EntryTypeLabel      = BuildTypeLabel(EntryType.Controller | EntryType.Binary)
     };
 
     /// <summary>The same entry with its times formatted with or without date.</summary>

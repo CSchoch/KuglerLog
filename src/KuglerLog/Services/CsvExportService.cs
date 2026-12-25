@@ -13,6 +13,7 @@ namespace KuglerLog.Services;
 /// Lines starting with '#' (after spaces) hold what does not fit in there. They belong to the entry above:
 ///   # Art: Programm, Fehler        entry type, only if it is not just "Steuerung"
 ///   # Rohdaten Typ 7: 0000484103   type and bytes of a data message, without the zeros at the end
+///   # Trace 3 ab Wert 360 …         samples of a trace, see TraceFormat
 /// Entry lines always start with a digit, so the two can't be confused.
 /// A new file starts every day, and when the file exceeds MaxFileSizeBytes.
 /// </summary>
@@ -309,6 +310,7 @@ public sealed class CsvExportService
 
         if (entry.EntryType != EntryType.Controller)
             line.Append(DetailPrefix).Append("Art: ").Append(entry.EntryTypeLabel).Append("\r\n");
+        if (entry.Samples is not null) TraceFormat.AppendLog(line, entry.Samples, DetailPrefix);
         if (!entry.DataBytes.IsEmpty)
         {
             var bytes = entry.DataBytes.Span;

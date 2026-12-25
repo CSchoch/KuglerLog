@@ -256,7 +256,7 @@ public sealed class TcpDebugConnection : IDisposable
             {
                 var entry = await ParseTelegramAsync(telegramType, payload, telegram);
                 EntryReceived?.Invoke(this, entry);
-                EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
+                if (entry.Samples is null) EntryReceived?.Invoke(this, LogEntry.CreateRaw(entry.Added, telegram, _showDate));
                 _recentTelegrams.Enqueue(telegram);
                 if (_recentTelegrams.Count > RecentTelegramCount) _recentTelegrams.Dequeue();
             }
@@ -358,6 +358,8 @@ public sealed class TcpDebugConnection : IDisposable
         byte[] binData = p.AsSpan(94, 1355).ToArray();
 
         var devTime = DateAndTime(dateVal, timeMs);
+        if (TraceFormat.IsTrace(dtype, binData))
+            return LogEntry.CreateSamples(DateTime.Now, text, TraceFormat.Read(devTime, binData), _showDate);
 
         string data = DataDecoder is null ? "" : await DataDecoder(dtype, binData);
 
