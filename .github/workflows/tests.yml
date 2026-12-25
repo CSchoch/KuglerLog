@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest # the windows of the app need a real Windows
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Test and measure coverage
+        run: dotnet test tests/KuglerLog.Tests -p:CollectCoverage=true --blame-hang-timeout 3m --blame-hang-dump-type none
+      - name: List lines that no test runs
+        if: always()
+        run: |
+          $report = 'tests/KuglerLog.Tests/TestResults/coverage.cobertura.xml'
+          if (-not (Test-Path $report)) { exit 0 } # a test has failed
+          $xml = [xml](Get-Content $report)
+          $files = $xml.SelectNodes('//class') | Group-Object filename | Sort-Object Name | ForEach-Object {
+            $lines = $_.Group | ForEach-Object { $_.SelectNodes('lines/line') } | Group-Object { [int]$_.number }
+            $open  = $lines | Where-Object { -not ($_.Group | Where-Object { [int]$_.hits -gt 0 }) }
+            "| $($_.Name) | $($lines.Count - @($open).Count) / $($lines.Count) | $(($open.Name) -join ', ') |"
+          }
+          $table = @('| File | Lines | Without a test |', '| --- | --- | --- |') + $files
+          $table
+          $table >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: coverage
+          path: tests/KuglerLog.Tests/TestResults

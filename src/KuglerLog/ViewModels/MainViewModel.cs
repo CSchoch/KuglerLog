@@ -18,17 +18,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly CsvExportService   _csv     = new();
     private readonly DecoderScriptService _decoder = new();
 
-    // ── Master data (all entries, never filtered) ─────────────────────────────
+    // ── Master data (newest entries, never filtered; the log file has all of them) ──
 
     // Accessed only from the UI thread (all mutations go through Dispatcher.InvokeAsync),
     // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
     private readonly List<LogEntry> _allEntries     = new();
     private readonly object         _allEntriesLock = new();
-    private const int MaxEntries = 500_000;
+    private readonly AppSettings _settings = AppSettings.Load();
+
+    /// <summary>Number of rows that the list keeps, see SetListRows.</summary>
+    public int ListRows { get; private set; }
+
+    /// <summary>
+    /// True while the user reads older entries. Removing entries would then drop the selection and
+    /// move the list, so it waits until the list is several times too long.
+    /// </summary>
+    public Func<bool> IsListInUse { get; set; } = () => false;
+    private const int InUseFactor = 5;
 
     // Entries not yet in the log file. Normally empty, because every entry is written as it
     // arrives; fills up only while the file cannot be written. UI thread only.
     private readonly Queue<LogEntry> _unsaved = new();
+    private const int MaxUnsaved = 50_000;
     private bool _saveFailed;
 
     // ── Bound collections ─────────────────────────────────────────────────────
@@ -53,20 +64,56 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Connection state ──────────────────────────────────────────────────────
 
-    [ObservableProperty] private string _ipAddress = "192.168.0.1";
-    [ObservableProperty] private int _port = 5000;
-    [ObservableProperty] private bool _isConnected;
-    [ObservableProperty] private string _statusText = "Nicht verbunden";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AddressError), nameof(InputError))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleConnectCommand))]
+    private string _ipAddress = "192.168.0.1";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PortError), nameof(InputError))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleConnectCommand))]
+    private string _port = "5000";
+
+    public string AddressError => ConnectionInput.CheckAddress(IpAddress);
+    public string PortError    => ConnectionInput.CheckPort(Port);
+
+    /// <summary>What has to be corrected before connecting; empty if nothing.</summary>
+    public string InputError => AddressError != "" ? AddressError : PortError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionState))]
+    private bool _isConnected;
+
+    /// <summary>True after a failed attempt or a dropped connection, until the next one works.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionState))]
+    private bool _isRetrying;
+
+    /// <summary>Last message about the connection in full, for the tooltip of the short state.</summary>
+    [ObservableProperty] private string _connectionDetails = "Nicht verbunden";
+
+    [ObservableProperty] private bool _isListEmpty = true;
+
+    /// <summary>Result of the last export or other action, shown in the bottom line.</summary>
+    [ObservableProperty] private string _statusText = "";
 
     /// <summary>
     /// True from "Verbinden" until "Trennen", also while a lost connection is being retried.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ConnectLabel))]
+    [NotifyPropertyChangedFor(nameof(ConnectLabel), nameof(ConnectionState))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleConnectCommand))]
     private bool _isConnectionRequested;
 
     /// <summary>Computed label for the connect/disconnect toggle button.</summary>
     public string ConnectLabel => IsConnectionRequested ? "Trennen" : "Verbinden";
+
+    /// <summary>Short state beside the button. The full messages are entries in the list.</summary>
+    public string ConnectionState =>
+        !IsConnectionRequested ? "Nicht verbunden"
+        : IsConnected          ? "Verbunden"
+        : IsRetrying           ? "Neuer Versuch…"
+                               : "Verbindet…";
 
     // ── UI options ────────────────────────────────────────────────────────────
 
@@ -85,14 +132,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // ── Scheduled operations ──────────────────────────────────────────────────
 
     private readonly System.Timers.Timer _memoryCheckTimer;
-    private readonly DispatcherTimer _autoSaveTimer;
+    private readonly DispatcherTimer _minuteTimer;
     private Task _usbCopy = Task.CompletedTask;
-    private DateTime _nextAutoSave = NextAutoSave(DateTime.Now);
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
     public MainViewModel()
     {
+        ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
+
         // Search debounce (500ms)
         _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _searchDebounceTimer.Tick += (_, _) => { _searchDebounceTimer.Stop(); _ = ApplyFilterAsync(); };
@@ -112,10 +160,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _memoryCheckTimer.AutoReset = true;
         _memoryCheckTimer.Start();
 
-        // Auto-save check every minute, triggers at 02:00
-        _autoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        _autoSaveTimer.Tick += OnAutoSaveCheck;
-        _autoSaveTimer.Start();
+        _minuteTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _minuteTimer.Tick += OnMinuteCheck;
+        _minuteTimer.Start();
     }
 
     // ── Property change hooks ─────────────────────────────────────────────────
@@ -151,28 +198,48 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Commands ──────────────────────────────────────────────────────────────
 
-    [RelayCommand]
+    // Disconnecting is always possible
+    private bool CanToggleConnect() => IsConnectionRequested || InputError == "";
+
+    [RelayCommand(CanExecute = nameof(CanToggleConnect))]
     private async Task ToggleConnectAsync()
     {
         if (IsConnectionRequested)
         {
             IsConnectionRequested = false;
             await _tcp.DisconnectAsync();
-            StatusText = "Nicht verbunden";
+            ConnectionDetails = "Nicht verbunden";
             AddMessage("Verbindung beendet", isError: false);
         }
         else
         {
+            if (!ConnectionInput.TryParsePort(Port, out int port)) return;
+            string address = IpAddress.Trim();
+            IsRetrying            = false;
             IsConnectionRequested = true;
-            StatusText = $"Verbinde mit {IpAddress}:{Port}…";
-            await _tcp.ConnectAsync(IpAddress, Port);
+            ConnectionDetails     = $"Verbinde mit {address}:{port}…";
+            await _tcp.ConnectAsync(address, port);
         }
     }
 
+    /// <summary>Copies the log to the USB stick. The list is not changed.</summary>
     [RelayCommand]
-    private void ExportAndClear()
+    private async Task ExportAsync()
     {
         // Entries are already in the file; only those that failed earlier are written here
+        if (RetrySave() > 0)
+        {
+            StatusText = "Protokolldatei konnte nicht geschrieben werden – nicht exportiert";
+            return;
+        }
+        if (UsbDrive is null) await FindUsbDriveAsync();
+        if (UsbDrive is { } drive) await CopyToUsbAsync(drive);
+        else StatusText = "Kein USB-Stick gefunden. Stick einstecken und erneut exportieren.";
+    }
+
+    /// <summary>Empties the list. The entries stay in the log file, so it is refused while they are not saved.</summary>
+    public void ClearList()
+    {
         if (RetrySave() > 0)
         {
             StatusText = "Protokolldatei konnte nicht geschrieben werden – Liste nicht geleert";
@@ -186,9 +253,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
             _allEntries.Clear();
         FilteredEntries.Clear();
-
-        if (UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
+        IsListEmpty = true;
+        StatusText  = "";
     }
+
+    public int ListCount => _allEntries.Count;
 
     /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
     private async Task CopyToUsbAsync(char drive)
@@ -251,7 +320,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (var entry in entries)
             if (entry.RawBytes is null) _unsaved.Enqueue(entry); // raw bytes are not saved, as in Delphi
         bool saved = SaveUnsaved();
-        while (_unsaved.Count > MaxEntries) _unsaved.Dequeue();
+        while (_unsaved.Count > MaxUnsaved) _unsaved.Dequeue();
 
         foreach (var entry in entries) ShowEntry(entry);
         ReportSaveState(saved);
@@ -260,13 +329,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ShowEntry(LogEntry entry)
     {
         bool trimmed = false;
+        IsListEmpty  = false;
         // Single lock covers both Add and the memory guard to avoid TOCTOU
         lock (_allEntriesLock)
         {
             _allEntries.Add(entry);
-            if (_allEntries.Count > MaxEntries)
+            if (_allEntries.Count > ListRows
+                && (_allEntries.Count > ListRows * InUseFactor || !IsListInUse()))
             {
-                _allEntries.RemoveRange(0, 50_000);
+                // Some more than needed, because the whole visible list is rebuilt each time
+                _allEntries.RemoveRange(0, _allEntries.Count - ListRows * 9 / 10);
                 trimmed = true;
             }
         }
@@ -276,6 +348,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
             FilteredEntries.Add(entry);
 
         if (trimmed) _ = ApplyFilterAsync(); // removes the dropped entries from the visible list too
+    }
+
+    /// <summary>Changes the number of rows that the list keeps and remembers it for the next start.</summary>
+    public void SetListRows(int rows)
+    {
+        ListRows = Math.Clamp(rows, AppSettings.MinListRows, AppSettings.MaxListRows);
+        _settings.ListRows = ListRows;
+        string error = _settings.Save();
+        if (error != "") AddMessage($"Einstellung konnte nicht gespeichert werden: {error}", isError: true);
+
+        if (_allEntries.Count <= ListRows) return;
+        lock (_allEntriesLock)
+            _allEntries.RemoveRange(0, _allEntries.Count - ListRows);
+        _ = ApplyFilterAsync();
     }
 
     /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>
@@ -390,7 +476,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RunOnUi(() =>
         {
             IsConnected = connected;
-            StatusText  = connected ? $"Verbunden mit {IpAddress}:{Port}" : "Nicht verbunden";
+            if (connected) IsRetrying = false;
         });
     }
 
@@ -398,13 +484,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         RunOnUi(() =>
         {
-            StatusText = e.Text;
+            ConnectionDetails = e.Text;
+            if (e.IsError && !IsConnected) IsRetrying = true;
             // Retries that keep failing for the same reason would flood the log
             if (!e.IsRepeat) AddMessage(e.Text, e.IsError);
         });
     }
 
     // ── USB ───────────────────────────────────────────────────────────────────
+
+    /// <summary>Finds a stick that was plugged in before the program started.</summary>
+    public async Task FindUsbDriveAsync()
+    {
+        // In the background, because a drive may need some time to answer
+        char? drive = await Task.Run(UsbDetectionService.FindDrive);
+        if (UsbDrive is null && drive is { } found) OnUsbArrived(found);
+    }
 
     public void OnUsbArrived(char drive)
     {
@@ -428,24 +523,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         long used      = GC.GetTotalMemory(false);
         if (available > 0 && used > available / 2)
-            Application.Current?.Dispatcher.InvokeAsync(ExportAndClear);
+            Application.Current?.Dispatcher.InvokeAsync(ClearList);
     }
 
-    private void OnAutoSaveCheck(object? sender, EventArgs e)
+    private void OnMinuteCheck(object? sender, EventArgs e)
     {
         RetrySave();
-
-        var now = DateTime.Now;
-        if (now < _nextAutoSave) return;
-        _nextAutoSave = NextAutoSave(now);
-        ExportAndClear();
-    }
-
-    /// <summary>The next 02:00 after the given time.</summary>
-    internal static DateTime NextAutoSave(DateTime now)
-    {
-        var today = now.Date.AddHours(2);
-        return now < today ? today : today.AddDays(1);
+        // The finished file of the last day goes to a USB stick that stays plugged in
+        if (_csv.StartNewDay() && UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
     }
 
     // ── Apply command-line settings ───────────────────────────────────────────
@@ -453,9 +538,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void ApplyArgs(AppArgs args)
     {
         if (!string.IsNullOrEmpty(args.Ip))          IpAddress         = args.Ip;
-        if (args.Port.HasValue)                      Port              = args.Port.Value;
+        if (args.Port.HasValue)                      Port              = args.Port.Value.ToString();
         if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
         if (args.FileCount.HasValue)                 _csv.MaxFileCount = args.FileCount.Value;
+        if (args.RowCount.HasValue)                  ListRows          = Math.Clamp(args.RowCount.Value, AppSettings.MinListRows, AppSettings.MaxListRows);
         _ = StartAsync(args);
     }
 
@@ -465,7 +551,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(args.DecoderPath))  await LoadAndCompileDecoderAsync(args.DecoderPath);
         else if (File.Exists(DefaultDecoderPath))     await LoadAndCompileDecoderAsync(DefaultDecoderPath);
 
-        if (args.AutoConnect && !IsConnectionRequested) await ToggleConnectAsync();
+        if (args.AutoConnect && !IsConnectionRequested && CanToggleConnect()) await ToggleConnectAsync();
     }
 
     // ── IDisposable ───────────────────────────────────────────────────────────
@@ -473,7 +559,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _searchDebounceTimer.Stop();
-        _autoSaveTimer.Stop();
+        _minuteTimer.Stop();
         _tcp.Dispose();
         if (UsbDrive is { } drive)
         {
@@ -503,7 +589,8 @@ public sealed class AppArgs
         -AutoConnect Automatisches Verbinden nach dem Programmstart
         -Name gefolgt von einem Leerzeichen und dem zusätzlichen Programmtitel
         -Decoder gefolgt von einem Leerzeichen und dem Pfad für das Decoderscript
-        -FileCount gefolgt von einem Leerzeichen und der Anzahl der zu haltenden Logdateien
+        -FileCount gefolgt von einem Leerzeichen und dem Speicherplatz für die Logdateien in Schritten von 500 MB (Standard 4)
+        -RowCount gefolgt von einem Leerzeichen und der Anzahl der Zeilen in der Liste (nur für diesen Start)
         """;
 
     public bool    ShowHelp    { get; set; }
@@ -514,6 +601,7 @@ public sealed class AppArgs
     public string? WindowTitle { get; set; }
     public string? DecoderPath { get; set; }
     public int?    FileCount   { get; set; }
+    public int?    RowCount    { get; set; }
 
     public static AppArgs Parse(string[] args)
     {
@@ -528,6 +616,7 @@ public sealed class AppArgs
                 case "-name"      when i + 1 < args.Length: result.WindowTitle = args[++i]; break;
                 case "-decoder"   when i + 1 < args.Length: result.DecoderPath = args[++i]; break;
                 case "-filecount" when i + 1 < args.Length: result.FileCount   = int.TryParse(args[++i], out int f) ? f : null; break;
+                case "-rowcount"  when i + 1 < args.Length: result.RowCount    = int.TryParse(args[++i], out int r) ? r : null; break;
                 case "?" or "-?" or "/?":                    result.ShowHelp    = true; break;
                 case "-autoconnect":                         result.AutoConnect = true; break;
             }

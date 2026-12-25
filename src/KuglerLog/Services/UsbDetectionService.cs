@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace KuglerLog.Services;
@@ -17,6 +18,14 @@ public sealed class UsbDetectionService
 
     public event EventHandler<char>? UsbArrived;
     public event EventHandler<char>? UsbRemoved;
+
+    /// <summary>Drive letter of a USB stick that is already plugged in, or null.</summary>
+    public static char? FindDrive()
+    {
+        foreach (var drive in DriveInfo.GetDrives())
+            if (drive.DriveType == DriveType.Removable && drive.IsReady) return drive.Name[0];
+        return null;
+    }
 
     /// <summary>
     /// Call this from the WPF window's HwndSourceHook to process device change messages.

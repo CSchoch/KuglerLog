@@ -20,8 +20,19 @@ public sealed class LogEntry
     public byte[]? RawBytes { get; private init; }
 
     public string Data { get; init; } = "";
+
+    /// <summary>
+    /// Undecoded bytes of a data message and their type number, saved so that the log file can be
+    /// decoded again later. Empty for messages without data.
+    /// </summary>
+    public ReadOnlyMemory<byte> DataBytes { get; private init; }
+    public int DataType { get; private init; }
+
     public int TelegramType { get; init; }
     public EntryType EntryType { get; init; }
+
+    public bool IsError => EntryType.HasFlag(EntryType.Error);
+    public bool HasData => Data != "";
 
     // Pre-formatted display strings (set at construction, never recomputed per render)
     public string AddedFormatted { get; init; } = "";
@@ -35,7 +46,9 @@ public sealed class LogEntry
         string data,
         int telegramType,
         EntryType entryType,
-        bool showDate)
+        bool showDate,
+        int dataType = 0,
+        ReadOnlyMemory<byte> dataBytes = default)
     {
         return new LogEntry
         {
@@ -47,7 +60,9 @@ public sealed class LogEntry
             EntryType          = entryType,
             AddedFormatted     = FormatAdded(added, showDate),
             DeviceTimeFormatted = FormatDeviceTime(deviceTime, showDate && HasDeviceDate(telegramType)),
-            EntryTypeLabel     = BuildTypeLabel(entryType)
+            EntryTypeLabel     = BuildTypeLabel(entryType),
+            DataType           = dataType,
+            DataBytes          = dataBytes
         };
     }
 
@@ -63,7 +78,7 @@ public sealed class LogEntry
 
     /// <summary>The same entry with its times formatted with or without date.</summary>
     public LogEntry WithDate(bool showDate) => RawBytes is null
-        ? Create(Added, DeviceTime, Text, Data, TelegramType, EntryType, showDate)
+        ? Create(Added, DeviceTime, Text, Data, TelegramType, EntryType, showDate, DataType, DataBytes)
         : CreateRaw(Added, RawBytes, showDate);
 
     public static string ToHex(ReadOnlySpan<byte> bytes)

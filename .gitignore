@@ -10,3 +10,6 @@
 .vscode/
 *.user
 *.suo
+
+# Coverage reports
+TestResults/
