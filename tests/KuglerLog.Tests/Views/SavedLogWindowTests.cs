@@ -87,8 +87,8 @@ public sealed class SavedLogWindowTests : IDisposable
         vm.FilterController = false;
         await Wait.Until(() => window.lvLog.Items.Count == 0, "filter");
         vm.FilterController = vm.FilterError = true;
-        vm.FilterApp = false;
-        await Wait.Until(() => window.lvLog.Items.Count == 90, "filter");
+        vm.FilterApp = false; // hides no errors, and the file has nothing else from the program
+        await Wait.Until(() => window.lvLog.Items.Count == 100, "filter");
     });
 
     [Fact]

@@ -151,6 +151,8 @@ public partial class MainWindow : Window
 
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        _visibleRows = e.ViewportHeight;
+        if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight) HidePaused(); // the newest entry is visible
         if (e.ViewportHeightChange != 0)
         {
             ScrollToNewest(); // window resized
@@ -159,7 +161,6 @@ public partial class MainWindow : Window
         bool scrolledByUser = e.ExtentHeightChange == 0 || (e.ExtentHeightChange > 0 && e.VerticalChange < 0);
         if (scrolledByUser && e.VerticalChange != 0)
             _scrolledUp = e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 1;
-        if (FollowsNewest && e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 1) HidePaused();
     }
 
     /// <summary>Scrolls once after all pending changes, not for every single entry.</summary>
@@ -179,13 +180,14 @@ public partial class MainWindow : Window
     // ── Bar that tells that the list has stopped following ────────────────────
 
     private int _missed; // new entries below the place where the user reads
+    private double _visibleRows;
     private DateTime _firstMissed;
 
     private void CountMissed(NotifyCollectionChangedEventArgs e)
     {
         if (e.Action == NotifyCollectionChangedAction.Add)
         {
-            if (FollowsNewest) return;
+            if (FollowsNewest || _vm.FilteredEntries.Count <= _visibleRows) return;
             if (_missed++ == 0) _firstMissed = ((LogEntry)e.NewItems![0]!).Added;
         }
         else if (_missed > 0) // another filter, or the list was cleared
@@ -194,7 +196,7 @@ public partial class MainWindow : Window
         }
         else return;
 
-        if (_missed == 0)
+        if (_missed == 0 || _vm.FilteredEntries.Count <= _visibleRows)
         {
             HidePaused();
             return;

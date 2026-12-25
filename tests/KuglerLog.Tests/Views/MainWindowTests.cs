@@ -202,12 +202,19 @@ public sealed class MainWindowTests : IDisposable
         window.lvLog.Focus();
         await Task.Delay(20); // the new entries get a later time
         await AddMessages(vm, 2, "neu");
-        await AddMessages(vm, 3, "anders");
-        Assert.Contains("5 neue", window.tbPaused.Text);
+        await AddMessages(vm, 100, "anders");
+        Assert.Contains("102 neue", window.tbPaused.Text);
         vm.SearchText = "anders";
-        await Wait.Until(() => window.tbPaused.Text.Contains("3 neue"), "smaller number");
+        await Wait.Until(() => window.tbPaused.Text.Contains("100 neue"), "smaller number");
         vm.SearchText = "Nr.";
         await Wait.Until(() => !window.pausedBar.IsVisible, "no bar");
+
+        // While all entries fit into the window, nothing is missed
+        vm.SearchText = "neu";
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "search");
+        window.lvLog.Focus();
+        await AddMessages(vm, 1, "neu");
+        Assert.False(window.pausedBar.IsVisible);
     });
 
     // ── Shortcuts ─────────────────────────────────────────────────────────────
