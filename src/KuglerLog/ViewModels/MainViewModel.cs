@@ -151,6 +151,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel()
     {
+        Bookmarks = new BookmarkList(_csv.SaveBookmark);
         ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
@@ -274,6 +275,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Entries in the list, without the raw telegrams as long as their type is switched off.</summary>
     public int ListCount => FilterBinary ? _allEntries.Count : _allEntries.Count - _binaryCount;
     private int _binaryCount;
+
+    /// <summary>Bookmarks that were set since the start of the program.</summary>
+    public BookmarkList Bookmarks { get; }
 
     /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
     public List<LogEntry> GetEntries() => [.. _allEntries];

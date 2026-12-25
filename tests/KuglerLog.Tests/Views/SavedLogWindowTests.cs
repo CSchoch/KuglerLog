@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -162,10 +163,19 @@ public sealed class SavedLogWindowTests : IDisposable
         await ClickMessage(8);
         Assert.StartsWith("Der Eintrag ist in der Liste nicht sichtbar", vm.StatusText);
 
+        // A bookmark is in the file at once and still there when the curves are opened again
+        trace.btSignals.IsChecked = false;
+        Ui.Click(trace.btBookmark);
+        trace.tbComment.Text = "Ventil";
+        Ui.Click(trace.btSaveBookmark);
+        Assert.EndsWith(";Ventil", File.ReadLines(vm.Bookmarks!.All[0].File).Last());
+
         trace.Close();
         Ui.Click(window.btTrace);
         Assert.NotSame(trace, Window<TraceWindow>());
         await Window<TraceWindow>().FirstRead;
+        await Ui.Idle();
+        Assert.Equal(20, Window<TraceWindow>().view.BookmarkTrack.Height);
     });
 
     [Fact]

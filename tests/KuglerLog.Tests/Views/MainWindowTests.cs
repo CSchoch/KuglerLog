@@ -660,6 +660,11 @@ public sealed class MainWindowTests : IDisposable
         vm.SearchText = "";
         await Wait.Until(() => vm.FilteredEntries.Count == 10, "search");
 
+        trace.btSignals.IsChecked = false;
+        Ui.Click(trace.btBookmark);
+        Ui.Click(trace.btSaveBookmark);
+        Assert.True(Assert.Single(vm.Bookmarks.All).IsFor(vm.FilteredEntries[5]));
+
         // New values arrive while the window is open
         long end = trace.view.To;
         vm.AddEntry(Entry(60));

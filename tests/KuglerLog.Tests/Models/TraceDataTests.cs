@@ -138,4 +138,43 @@ public sealed class TraceDataTests
         var curve = Curve(data, "x");
         Assert.Equal(Enumerable.Range(0, 120_000).Select(i => (double)i), curve.Values);
     }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private static long Place(double second) => Start.AddSeconds(second).Ticks;
+
+    [Fact]
+    public void Bookmark_finds_its_place_again()
+    {
+        // The clock of the controller is an hour ahead
+        LogEntry Ahead(int second) => LogEntry.Create(Start.AddSeconds(second), Start.AddSeconds(second + 3600), "", "", 2, EntryType.Controller, true);
+        LogEntry raw = LogEntry.CreateRaw(Start.AddSeconds(20), [1], true);
+        var data = Build(Ahead(0), App(10, "Verbindung getrennt"), raw, Ahead(20), Ahead(30), raw);
+        long second = TimeSpan.TicksPerSecond;
+
+        var entry = data.BookmarkAt(Place(3620) + second / 2, second);
+        Assert.Equal((Start.AddSeconds(20), Start.AddSeconds(3620)), (entry.Added, entry.Device));
+        Assert.Equal(Place(3620), data.TimeOf(entry));
+
+        var message = data.BookmarkAt(Place(3610), second); // of KuglerLog, without a time of the controller
+        Assert.Equal((Start.AddSeconds(10), DateTime.MinValue), (message.Added, message.Device));
+        Assert.Equal(Place(3610), data.TimeOf(message));
+
+        var between = data.BookmarkAt(Place(3624), second);
+        Assert.Equal((Start.AddSeconds(24), Start.AddSeconds(3624)), (between.Added, between.Device));
+        Assert.Equal(Place(3624), data.TimeOf(between));
+
+        Assert.Equal(Start.AddSeconds(30), data.BookmarkAt(Place(9999), 0).Added); // only within the log
+        Assert.Equal(Place(3640), data.TimeOf(new Bookmark(Start.AddSeconds(40), DateTime.MinValue))); // its entry has gone
+        Assert.Equal(Place(40), TraceData.Empty.TimeOf(new Bookmark(Start.AddSeconds(40), DateTime.MinValue)));
+    }
+
+    [Fact]
+    public void Bookmark_between_samples_needs_no_message()
+    {
+        var samples = new TraceSamples(Start, 1, 0, 1000, [new TraceSignalInfo("x", "", false)], [1, 2, 3]);
+        var data = TraceData.Build(new ListRows([], [samples]), TestContext.Current.CancellationToken);
+        Assert.Equal(Start.AddSeconds(1.5), data.BookmarkAt(Place(1) + TimeSpan.TicksPerSecond / 2, 100).Device);
+        Assert.Equal(Place(1), data.TimeOf(new Bookmark(Start.AddSeconds(1), DateTime.MinValue)));
+    }
 }
