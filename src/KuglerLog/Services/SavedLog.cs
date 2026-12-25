@@ -14,7 +14,7 @@ namespace KuglerLog.Services;
 /// from the file when it is needed, so files of several 100 MB can be opened together.
 /// Entries that are written after opening are not included.
 /// </summary>
-public sealed partial class SavedLog : ITraceRows, IDisposable
+public sealed class SavedLog : ITraceRows, IDisposable
 {
     private const int FileShift = 44, TypeShift = 56;
     private const ulong PlainText = 1UL << 63;
@@ -293,7 +293,7 @@ public sealed partial class SavedLog : ITraceRows, IDisposable
 
             int dataType = 0;
             byte[] bytes = [];
-            if (!details.IsEmpty && RawData().Match(file.Encoding.GetString(details)) is { Success: true } raw
+            if (!details.IsEmpty && RawData.Match(file.Encoding.GetString(details)) is { Success: true } raw
                 && raw.Groups[2].Length % 2 == 0)
             {
                 int.TryParse(raw.Groups[1].Value, out dataType);
@@ -360,8 +360,7 @@ public sealed partial class SavedLog : ITraceRows, IDisposable
         }
     }
 
-    [GeneratedRegex(@"# Rohdaten Typ (-?\d+): ([0-9A-Fa-f]+)")]
-    private static partial Regex RawData();
+    private static readonly Regex RawData = new(@"# Rohdaten Typ (-?\d+): ([0-9A-Fa-f]+)", RegexOptions.Compiled);
 
     // ── Values for the curves ─────────────────────────────────────────────────
 
@@ -394,7 +393,7 @@ public sealed partial class SavedLog : ITraceRows, IDisposable
     /// belong to one curve.
     /// </summary>
     private static string SourceOf(string path) =>
-        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? "", PartName().Replace(Path.GetFileNameWithoutExtension(path), ""));
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? "", PartName.Replace(Path.GetFileNameWithoutExtension(path), ""));
 
     private int SourceNumber(string source)
     {
@@ -404,8 +403,7 @@ public sealed partial class SavedLog : ITraceRows, IDisposable
         return _sources.Count - 1;
     }
 
-    [GeneratedRegex(@"(_\d{4}-\d{2}-\d{2})?(_\d+)?$")]
-    private static partial Regex PartName();
+    private static readonly Regex PartName = new(@"(_\d{4}-\d{2}-\d{2})?(_\d+)?$");
 
     public void Dispose()
     {
