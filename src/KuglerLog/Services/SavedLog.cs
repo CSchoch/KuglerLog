@@ -51,6 +51,7 @@ public sealed class SavedLog : ITraceRows, IDisposable
         (_files, _items, Errors) = (files, items, errors);
         _sourceOfFile = files.Select(f => SourceNumber(SourceOf(f.Path))).ToArray();
         _single = new Reader(this, 16 * 1024);
+        HasBinary = Array.Exists(items, i => i.Type.HasFlag(EntryType.Binary));
     }
 
     // ── Open ──────────────────────────────────────────────────────────────────
@@ -218,6 +219,9 @@ public sealed class SavedLog : ITraceRows, IDisposable
     public string FileName(int row) => Path.GetFileName(_files[_items[row].File].Path);
     public EntryType TypeOf(int row) => _items[row].Type;
 
+    /// <summary>True if there are entries with binary data, such as samples of a trace.</summary>
+    public bool HasBinary { get; }
+
     /// <summary>Reads one entry for the list. If that fails, the entry says why.</summary>
     public LogEntry Read(int row)
     {
@@ -293,6 +297,9 @@ public sealed class SavedLog : ITraceRows, IDisposable
 
             int dataType = 0;
             byte[] bytes = [];
+            if (item.Type.HasFlag(EntryType.Binary)) // samples: shown as they are in the file
+                foreach (var line in Details(row, details).EnumerateLines())
+                    if (line.Trim() is { Length: > 2 } sample && !sample.StartsWith("# Art: ")) data.Append(sample[2..]).Append("\r\n");
             if (!details.IsEmpty && RawData.Match(file.Encoding.GetString(details)) is { Success: true } raw
                 && raw.Groups[2].Length % 2 == 0)
             {
@@ -304,7 +311,16 @@ public sealed class SavedLog : ITraceRows, IDisposable
         }
 
         /// <summary>First line of an entry without the line break. Valid until the next call.</summary>
-        public ReadOnlySpan<char> Line(int row) => Line(log._items[row], out _);
+        public ReadOnlySpan<char> Line(int row, out ReadOnlySpan<byte> details) => Line(log._items[row], out details);
+
+        private char[] _details = [];
+
+        /// <summary>The "#" lines of an entry. Valid until the next call.</summary>
+        public ReadOnlySpan<char> Details(int row, ReadOnlySpan<byte> bytes)
+        {
+            if (_details.Length < bytes.Length) _details = new char[bytes.Length * 2];
+            return _details.AsSpan(0, log._files[log._items[row].File].Encoding.GetChars(bytes, _details));
+        }
 
         private ReadOnlySpan<char> Line(Item item, out ReadOnlySpan<byte> details)
         {
@@ -368,7 +384,8 @@ public sealed class SavedLog : ITraceRows, IDisposable
 
     public void ReadValues(int from, int to, TracePart part)
     {
-        var reader = new Reader(this, Reader.BulkSize);
+        var reader  = new Reader(this, Reader.BulkSize);
+        var signals = new Dictionary<string, IReadOnlyList<TraceSignalInfo>>();
         for (int row = from; row < to; row++)
         {
             var item   = _items[row];
@@ -379,12 +396,25 @@ public sealed class SavedLog : ITraceRows, IDisposable
                 part.AddRow(source, added, DateTime.MinValue, "", item.Type);
                 continue;
             }
-            var fields = new LogFields(reader.Line(row));
+            var fields = new LogFields(reader.Line(row, out var details));
             fields.Next(out _);
             fields.Next(out var time);
             fields.Next(out var text);
-            part.AddRow(source, added, LogLine.ReadDeviceTime(time, added, out _), text, item.Type);
+            var device = LogLine.ReadDeviceTime(time, added, out _);
+            part.AddRow(source, added, device, text, item.Type);
             while (fields.Next(out var field)) part.AddField(field);
+            if (item.Type.HasFlag(EntryType.Binary)
+                && SampleText.ReadGroup(reader.Details(row, details), row, device, signals) is { } group) part.AddSamples(group);
+        }
+    }
+
+    public void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values)
+    {
+        var reader = new Reader(this, Reader.BulkSize);
+        foreach (var place in places)
+        {
+            reader.Line(place.Row, out var details);
+            SampleText.ReadValues(reader.Details(place.Row, details), place.Column, values.AsSpan(place.Start, place.Count));
         }
     }
 

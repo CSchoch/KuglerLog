@@ -41,6 +41,8 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _searchText = "";
     [ObservableProperty] private SearchScope _searchScope = SearchScope.All;
     [ObservableProperty] private bool _filterController = true;
+    [ObservableProperty] private bool _filterBinary; // groups of samples would fill the list
+    [ObservableProperty] private bool _hasBinary;
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
 
@@ -67,6 +69,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         Log       = log;
         ErrorText = log.Errors.Count == 0 ? "" : "Nicht geöffnet: " + string.Join("; ", log.Errors);
         IsOpen    = log.Files.Count > 0;
+        HasBinary = log.HasBinary;
         await ApplyFilterAsync();
     }
 
@@ -78,6 +81,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
 
     partial void OnSearchScopeChanged(SearchScope value) => _ = ApplyFilterAsync();
     partial void OnFilterControllerChanged(bool value)   => _ = ApplyFilterAsync();
+    partial void OnFilterBinaryChanged(bool value)       => _ = ApplyFilterAsync();
     partial void OnFilterAppChanged(bool value)          => _ = ApplyFilterAsync();
     partial void OnFilterErrorChanged(bool value)        => _ = ApplyFilterAsync();
 
@@ -90,7 +94,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         var token  = _filterRun.Token;
         if (SearchText != "") StatusText = "Sucht…";
 
-        var filter = new EntryFilter(FilterController, Binary: true, FilterApp, FilterError, SearchText, SearchScope);
+        var filter = new EntryFilter(FilterController, FilterBinary || !HasBinary, FilterApp, FilterError, SearchText, SearchScope);
         int[]? visible;
         try { visible = await log.FilterAsync(filter, token); }
         catch (Exception) when (token.IsCancellationRequested) { return; }

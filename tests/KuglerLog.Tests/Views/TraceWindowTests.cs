@@ -21,12 +21,13 @@ public sealed class TraceWindowTests
         isError ? EntryType.Controller | EntryType.Error : EntryType.Controller, true);
 
     private static List<LogEntry> Entries(int count) => Enumerable.Range(0, count)
-        .Select(i => Entry(i, $"r_X: {i}\r\nr_Y: {i * 100}\r\nb_Z: {(i % 5 == 0 ? "TRUE" : "FALSE")}", i == 20)).ToList();
+        .Select(i => Entry(i, $"r_X: {i}\r\nr_Y: {(60 - i) * 100}\r\nb_Z: {(i % 5 == 0 ? "TRUE" : "FALSE")}", i == 20)).ToList();
 
     private static Task<TraceData?> Read(List<LogEntry> entries) => Task.FromResult<TraceData?>(TraceData.Build(new ListRows([.. entries])));
 
     private static Task Test(List<LogEntry> entries, Func<TraceWindow, TraceView, Task> test, bool isLive = false) => Ui.Run(async () =>
     {
+        TraceWindow.ResetLook();
         var window = new TraceWindow(_ => Read(entries), isLive) { WindowStartupLocation = WindowStartupLocation.CenterScreen };
         window.Show();
         window.Activate();
@@ -62,7 +63,7 @@ public sealed class TraceWindowTests
         Assert.Equal(("10", "14", "4"), (x.First, x.Second, x.Difference));
         var z = Choice(window, "b_Z");
         Assert.Equal(("TRUE", "FALSE", ""), (z.First, z.Second, z.Difference));
-        Assert.Equal("T1  24.12.2026 10:00:10:000     T2  24.12.2026 10:00:14:000     Δt  4,000 s", window.tbCursors.Text);
+        Assert.Equal("t1  24.12.2026 10:00:10:000     t2  24.12.2026 10:00:14:000     Δt  4,000 s", window.tbCursors.Text);
 
         // A signal keeps its colour, and a free one is used again
         var color = Choice(window, "r_Y").Pen;
@@ -141,7 +142,7 @@ public sealed class TraceWindowTests
         view.SetRange(At(1_000_000), At(1_000_060));
         Assert.True(view.From < At(61)); // some of the data stays visible
 
-        Ui.Click(Ui.Find<Button>(window, b => b.Content is "_Alles zeigen"));
+        Ui.Click(Ui.Find<Button>(window, b => b.Content is "Alles _zeigen"));
         Assert.Equal((from, to), (view.From, view.To));
     });
 
@@ -268,13 +269,159 @@ public sealed class TraceWindowTests
 
             // Nothing is drawn while the connection was lost
             double left = view.PositionOf(At(31)), right = view.PositionOf(At(49));
-            Assert.Equal(0, Pixels(view, colors[0], (x, y) => x > left && x < right));
+            Assert.Equal(0, Pixels(view, colors[0], (x, y) => x > left && x < right && !view.Legend.Any(l => l.Area.Contains(x, y))));
 
-            window.rbOverlay.IsChecked = true;
+            int height = (int)view.Diagram.Height;
+            window.btTracks.IsChecked = true;
+            Ui.Click(window.btTracks);
             await Ui.Idle();
+            Assert.True(view.Diagram.Height < height);
             foreach (var color in colors) Assert.True(Pixels(view, color) > 100);
+
+            window.miCommon.IsChecked = window.miLight.IsChecked = true;
+            window.miPoints.IsChecked = false;
+            Ui.Click(window.miLight);
+            await Ui.Idle();
+            Assert.Equal(view.ScaleOf(0), view.ScaleOf(1));
+            var light = window.lbValues.Items.Cast<TraceChoice>().Select(c => ((SolidColorBrush)c.Pen!.Brush).Color).ToList();
+            Assert.NotEqual(colors, light);
+            foreach (var color in light) Assert.True(Pixels(view, color) > 100);
+            TraceWindow.ResetLook();
         });
     }
+
+    [Fact]
+    public Task Selected_signal_has_the_axis() => Test(Entries(61), async (window, view) =>
+    {
+        foreach (string name in (string[])["b_Z", "r_X", "r_Y"]) window.ShowSignal(name);
+        await Ui.Idle();
+        Assert.Equal(0, window.lbValues.SelectedIndex);
+        Assert.Equal(1, view.AxisCurve); // TRUE and FALSE need no axis
+        Assert.Equal(("-4,5", "64,5", ""), (Choice(window, "r_X").Low, Choice(window, "r_X").High, Choice(window, "b_Z").Low));
+
+        var name3 = view.Legend.First(l => l.Curve == 2).Area;
+        var at = new Point(name3.X + 5, name3.Y + 5);
+        Assert.Same(Cursors.Hand, view.CursorAt(at));
+        Click(view, at);
+        Assert.Equal((2, 2), (window.lbValues.SelectedIndex, view.AxisCurve));
+
+        // A click on a curve selects it too: at 30 s, r_X and r_Y have the same height, so its own scale is needed
+        view.SetScale(2, -100_000, 100_000);
+        var (low, high) = view.ScaleOf(1);
+        Click(view, new Point(view.PositionOf(At(30)) + 3, view.Diagram.Bottom - (30 - low) / (high - low) * view.Diagram.Height));
+        Assert.Equal(1, window.lbValues.SelectedIndex);
+        Click(view, new Point(view.PositionOf(At(15)), view.Diagram.Top + 3)); // no curve there
+        Assert.Equal(1, window.lbValues.SelectedIndex);
+
+        RaiseKey(window.lbValues, Key.A);
+        RaiseKey(window.lbValues, Key.Delete);
+        Assert.Equal(["b_Z", "r_Y"], window.lbValues.Items.Cast<TraceChoice>().Select(c => c.Label));
+        window.lbValues.SelectedIndex = -1;
+        RaiseKey(window.lbValues, Key.Delete);
+        Assert.Equal(2, window.lbValues.Items.Count);
+        await Ui.Idle();
+    });
+
+    private static void Click(TraceView view, Point at)
+    {
+        view.BeginDrag(at);
+        view.EndDrag(at, second: false);
+    }
+
+    [Fact]
+    public Task Values_are_zoomed_and_scaled_automatically() => Test(Entries(61), async (window, view) =>
+    {
+        window.ShowSignal("r_X");
+        window.ShowSignal("r_Y");
+        await Ui.Idle();
+        var all = view.ScaleOf(0);
+        var other = view.ScaleOf(1);
+
+        // Wheel on the axis: the value under the mouse stays
+        var middle = new Point(20, view.Diagram.Top + view.Diagram.Height / 2);
+        view.TurnWheel(middle, up: true, ModifierKeys.None);
+        var zoomed = view.ScaleOf(0);
+        Assert.Equal((all.High - all.Low) * 0.8, zoomed.High - zoomed.Low, 6);
+        Assert.Equal((all.High + all.Low) / 2, (zoomed.High + zoomed.Low) / 2, 6);
+        Assert.Equal(other, view.ScaleOf(1));
+        Assert.InRange(window.valueBar.To - window.valueBar.From, 0.79, 0.81);
+        Ui.Click(Ui.Find<Button>(window, b => b.Content is "Zoom z_urück"));
+        Assert.Equal(all, view.ScaleOf(0));
+        view.ZoomBack(); // nothing left to go back to
+
+        // The bar beside the diagram
+        window.valueBar.BeginDrag(18);
+        window.valueBar.DragTo(18 + (window.valueBar.ActualHeight - 36) / 2);
+        window.valueBar.EndDrag();
+        Assert.Equal((all.High + all.Low) / 2, view.ScaleOf(0).Low, 3);
+        view.SetScale(0, 5, 5); // no range
+        view.SetScale(0, double.NegativeInfinity, 5);
+        Assert.Equal((all.High + all.Low) / 2, view.ScaleOf(0).Low, 3);
+        Ui.Click(Ui.Find<Button>(window, b => b.Content is "_Autoskalierung"));
+        Assert.Equal(all, view.ScaleOf(0));
+
+        // The bar below it
+        window.timeBar.BeginDrag(18);
+        window.timeBar.DragTo(18 + (window.timeBar.ActualWidth - 36) / 2);
+        window.timeBar.EndDrag();
+        Assert.InRange(view.From, At(29.9), At(30.1));
+
+        // With Shift the wheel moves the view
+        long from = view.From;
+        view.TurnWheel(new Point(300, 50), up: true, ModifierKeys.Shift);
+        Assert.True(view.From < from);
+        view.TurnWheel(new Point(300, 50), up: false, ModifierKeys.Shift);
+        Assert.Equal(from, view.From);
+    });
+
+    [Fact]
+    public Task Frame_zooms_into_its_part() => Test(Entries(61), async (window, view) =>
+    {
+        window.ShowSignal("r_X");
+        window.ShowSignal("b_Z");
+        await Ui.Idle();
+        var before = (view.From, view.To, view.ScaleOf(0));
+        var area = view.Diagram;
+        double left = view.PositionOf(At(20)), right = view.PositionOf(At(40));
+
+        void Frame(Point from, Point to)
+        {
+            view.BeginDrag(from, frame: true);
+            view.DragTo(to);
+            view.EndDrag(to, second: false);
+        }
+        Frame(new Point(left, area.Top + area.Height / 4), new Point(right, area.Top + area.Height / 2));
+        Assert.InRange(view.From, At(19.9), At(20.1));
+        Assert.InRange(view.To, At(39.9), At(40.1));
+        var (low, high) = before.Item3;
+        Assert.Equal((low + high) / 2, view.ScaleOf(0).Low, 3);
+        Assert.Equal(low + (high - low) * 0.75, view.ScaleOf(0).High, 3);
+        Assert.True(view.HandleKey(Key.Z, ModifierKeys.Control));
+        Assert.Equal(before, (view.From, view.To, view.ScaleOf(0)));
+
+        Frame(new Point(right, area.Top + 50), new Point(left, area.Top + 52)); // flat: only the time
+        Assert.InRange(view.From, At(19.9), At(20.1));
+        view.ZoomBack();
+        Frame(new Point(left, area.Bottom + 10), new Point(right, area.Bottom + 25)); // in the track of a bit
+        Assert.InRange(view.From, At(19.9), At(20.1));
+        view.ZoomBack();
+
+        Frame(new Point(left, area.Top + 50), new Point(left + 1, area.Top + 90)); // too narrow
+        Frame(new Point(2, area.Top + 50), new Point(30, area.Top + 90));          // beside the diagram
+        Assert.Equal(before.From, view.From);
+    });
+
+    [Fact]
+    public Task Only_bits_need_no_value_bar() => Test(Entries(61), async (window, view) =>
+    {
+        window.ShowSignal("b_Z");
+        await Ui.Idle();
+        Assert.False(window.valueBar.IsEnabled);
+        window.valueBar.BeginDrag(18);
+        window.valueBar.DragTo(60);
+        Assert.Equal(-1, view.AxisCurve);
+        Assert.Equal("", Choice(window, "b_Z").Low);
+    });
 
     [Fact]
     public Task Many_points_and_equal_values_are_drawn()
@@ -284,6 +431,7 @@ public sealed class TraceWindowTests
         return Test(entries, async (window, view) =>
         {
             foreach (string name in (string[])["r_X", "r_Same", "r_Zero", "r_Tiny"]) window.ShowSignal(name);
+            view.InTracks = true; // otherwise the first one covers the others
             await Ui.Idle();
             foreach (TraceChoice choice in window.lbValues.Items)
                 Assert.True(Pixels(view, ((SolidColorBrush)choice.Pen!.Brush).Color) > 100, choice.Label);
@@ -319,6 +467,93 @@ public sealed class TraceWindowTests
             Assert.Equal("–", Choice(window, "r_X").First);
         }, isLive: true);
     }
+
+    [Fact]
+    public Task Endless_trace_is_stopped_and_started()
+    {
+        var entries = Entries(200);
+        return Test(entries, async (window, view) =>
+        {
+            window.ShowSignal("r_X");
+            Assert.Equal(Visibility.Visible, window.endless.Visibility);
+            Assert.Equal("Endlostrace läuft", window.tbState.Text);
+            window.cbWindow.SelectedIndex = 2; // 1 min
+            Assert.Equal(TimeSpan.TicksPerMinute, view.To - view.From);
+            Assert.Equal(At(202), view.To); // a bit of room for the newest value
+
+            entries.Add(Entry(230, "r_X: 5"));
+            await Wait.Until(() => view.To == At(233), "running along");
+            Assert.Equal(TimeSpan.TicksPerMinute, view.To - view.From);
+
+            Ui.Click(window.btStop);
+            Assert.Equal(("Endlostrace angehalten", false), (window.tbState.Text, window.btStop.IsEnabled));
+            entries.Add(Entry(300, "r_X: 6"));
+            await Task.Delay(1500, TestContext.Current.CancellationToken);
+            Assert.Equal(At(233), view.To);
+
+            Ui.Click(window.btStart);
+            await Wait.Until(() => view.To == At(303), "running again");
+            Assert.True(window.btStop.IsEnabled);
+            window.cbWindow.SelectedIndex = 0;
+            Assert.True(view.From < At(0));
+        }, isLive: true);
+    }
+
+    [Fact]
+    public Task Samples_are_read_when_they_are_shown() => Ui.Run(async () =>
+    {
+        TraceSamples Samples(int number) => new(Start.AddSeconds(number / 100), 1, (uint)number, 10,
+            [new("Position", "mm", false), new("Freigabe", "", true)],
+            Enumerable.Range(0, 20_000).SelectMany(i => new[] { i % 1000 == 999 ? float.NaN : MathF.Sin(i * 0.01f), i % 2 }).ToArray());
+        var samples = new List<TraceSamples> { Samples(0) };
+        TraceWindow.ResetLook();
+        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new ListRows([], [.. samples]))), isLive: true);
+        window.Show();
+        await window.FirstRead;
+        window.ShowSignal("Position");
+        window.ShowSignal("Freigabe");
+        window.btSignals.IsChecked = false;
+        await window.Loading;
+        await Ui.Idle();
+        Assert.Equal("Position [mm]", Choice(window, "Position [mm]").Label);
+        foreach (TraceChoice choice in window.lbValues.Items)
+            Assert.True(Pixels(window.view, ((SolidColorBrush)choice.Pen!.Brush).Color) > 100, choice.Label);
+        window.view.SetRange(At(9.9), At(10.1)); // single points with an invalid one between them
+        await Ui.Idle();
+        window.view.ShowAll();
+
+        long end = window.view.To;
+        samples.Add(Samples(20_000));
+        await Wait.Until(() => window.view.To > end, "new samples");
+        samples.Clear();
+        await Wait.Until(() => Choice(window, "Position [mm]").Signal.Count == 0, "samples that are gone");
+        window.Close();
+    });
+
+    private sealed class LostRows : ITraceRows
+    {
+        public int Count => 1;
+        public IReadOnlyList<string> Sources { get; } = [""];
+        public void ReadValues(int from, int to, TracePart part)
+        {
+            part.AddRow(0, Start, Start, "", EntryType.Binary);
+            part.AddSamples(new SampleGroup(0, Start, 1, 0, 10, [new("x", "", false)], 100));
+        }
+        public void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values) => throw new IOException();
+    }
+
+    [Fact]
+    public Task Samples_that_cannot_be_read_are_reported() => Ui.Run(async () =>
+    {
+        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new LostRows())), isLive: false);
+        window.Show();
+        await window.FirstRead;
+        window.ShowSignal("x");
+        await window.Loading;
+        Assert.StartsWith("Werte können nicht gelesen werden", window.tbHint.Text);
+        Assert.Equal(Visibility.Visible, window.tbHint.Visibility);
+        window.Close();
+    });
 
     [Fact]
     public Task Visible_range_is_saved_as_a_picture_or_a_table() => Test(Entries(61), async (window, view) =>

@@ -18,21 +18,23 @@ public static class TraceExportService
         using var file = new StreamWriter(path, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         file.WriteLine("Zeit;" + string.Join(';', curves.Select(c => Quote(c.Signal.Label))));
 
-        int[] next = curves.Select(c => TraceCurve.FirstAtOrAfter(c.Times, from)).ToArray();
+        string format = curves.Any(c => c.IsFine) ? "dd.MM.yyyy HH:mm:ss,ffffff" : "dd.MM.yyyy HH:mm:ss,fff";
+        int[] next = curves.Select(c => c.IndexAt(from - 1) + 1).ToArray();
         while (true)
         {
             long time = long.MaxValue;
             for (int c = 0; c < next.Length; c++)
-                if (next[c] < curves[c].Times.Length) time = Math.Min(time, curves[c].Times[next[c]]);
+                if (next[c] < curves[c].Count) time = Math.Min(time, curves[c].TimeOf(next[c]));
             if (time > to) return;
 
-            file.Write(new DateTime(time).ToString("dd.MM.yyyy HH:mm:ss,fff", CultureInfo.InvariantCulture));
+            file.Write(new DateTime(time).ToString(format, CultureInfo.InvariantCulture));
             for (int c = 0; c < next.Length; c++)
             {
                 file.Write(';');
-                if (next[c] >= curves[c].Times.Length || curves[c].Times[next[c]] != time) continue;
-                double value = curves[c].Values[next[c]++];
-                file.Write(curves[c].Signal.IsBit ? (value != 0 ? "1" : "0") : value.ToString("G15", german));
+                if (next[c] >= curves[c].Count || curves[c].TimeOf(next[c]) != time) continue;
+                double value = curves[c].ValueOf(next[c]++);
+                if (double.IsNaN(value)) continue;
+                file.Write(curves[c].Signal.IsBit ? (value != 0 ? "1" : "0") : value.ToString(curves[c].Signal.IsSampled ? "G7" : "G15", german));
             }
             file.WriteLine();
         }
