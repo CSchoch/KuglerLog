@@ -4,6 +4,7 @@ PROGRAM _INIT
 	DebuggingCom.Internal.Cyclic.Instance := ADR(DebuggingCom);
 	DebuggingCom.AddString.Instance := ADR(DebuggingCom);
 	DebuggingCom.AddData.Instance := ADR(DebuggingCom);
+	DebuggingCom.AddTrace.Instance := ADR(DebuggingCom);
 END_PROGRAM
 
 PROGRAM _CYCLIC

@@ -43,14 +43,29 @@ TYPE
         Index : INT := 0;
 	END_STRUCT;
 
+	s_DebugTraceSignalType : STRUCT
+		str_Name : STRING[24]; (* Name, der erste leere Name beendet die Liste *)
+		str_Unit : STRING[8]; (* Einheit, kann leer bleiben *)
+		b_IsBit : BOOL; (* BOOL-Signal, r_Value ist dann 0.0 oder 1.0 *)
+		r_Value : REAL; (* Aktueller Wert *)
+	END_STRUCT;
+
+	s_DebugTraceBufferType : STRUCT (* Ringpuffer mit einem Schreiber (Add_Debug_Trace) und einem Leser (CyclicOperations) *)
+		Data : ARRAY[0..ui_Trace_Buffer_Size] OF s_DebugDataType;
+		ui_WriteIndex : UINT := 0;
+		ui_ReadIndex : UINT := 0;
+	END_STRUCT;
+
     s_DebuggingComType : STRUCT
         b_init : BOOL := TRUE; (* Initialisierung *)
         b_Connected : BOOL;
         b_Error : BOOL;
         b_Enable_Com : BOOL := TRUE;
         Data : s_DebugDataBufferType;
+        Trace : s_DebugTraceBufferType;
         AddString : Add_Debug_String;
         AddData : Add_Debug_Data;
+        AddTrace : Add_Debug_Trace;
         TempStr : STRING[80];
         TempStr2 : STRING[80];
         Internal : s_DebugIternalType;

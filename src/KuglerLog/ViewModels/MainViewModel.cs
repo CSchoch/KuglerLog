@@ -139,6 +139,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel()
     {
+        Bookmarks = new BookmarkList(_csv.SaveBookmark);
         ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
@@ -253,11 +254,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_allEntriesLock)
             _allEntries.Clear();
         FilteredEntries.Clear();
+        _samples.Clear();
+        _sampleValues = 0;
         IsListEmpty = true;
         StatusText  = "";
     }
 
     public int ListCount => _allEntries.Count;
+
+    /// <summary>Bookmarks that were set since the start of the program.</summary>
+    public BookmarkList Bookmarks { get; }
+
+    /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
+    public List<LogEntry> GetEntries() => [.. _allEntries];
 
     /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
     private async Task CopyToUsbAsync(char drive)
@@ -312,7 +321,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AddEntry(LogEntry.Create(DateTime.Now, DateTime.MinValue, text.ReplaceLineEndings(" "), details, 0,
                                  isError ? EntryType.App | EntryType.Error : EntryType.App, ShowDate));
 
-    private void AddEntry(LogEntry entry) => AddEntries([entry]);
+    internal void AddEntry(LogEntry entry) => AddEntries([entry]);
 
     /// <summary>Adds entries and saves them together, which is much faster for an import.</summary>
     private void AddEntries(IReadOnlyList<LogEntry> entries)
@@ -322,8 +331,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
         bool saved = SaveUnsaved();
         while (_unsaved.Count > MaxUnsaved) _unsaved.Dequeue();
 
-        foreach (var entry in entries) ShowEntry(entry);
+        foreach (var entry in entries)
+        {
+            if (entry.Samples is null) ShowEntry(entry);
+            else KeepSamples(entry.Text, entry.Samples);
+        }
         ReportSaveState(saved);
+    }
+
+    // ── Samples of a trace ────────────────────────────────────────────────────
+
+    // The newest samples for the curves; the log file has all of them. They are kept outside of the
+    // list, where several groups per second would soon push out the messages. UI thread only.
+    private readonly List<TraceSamples> _samples = [];
+    private int _sampleValues;
+    internal const int MaxSampleValues = 1_000_000; // 4 MB, about 20 minutes with 8 signals every 10 ms
+    private readonly TraceMonitor _traceMonitor = new();
+
+    /// <summary>Copy of the samples in memory, oldest first.</summary>
+    public List<TraceSamples> GetSamples() => [.. _samples];
+
+    private void KeepSamples(string name, TraceSamples samples)
+    {
+        _samples.Add(samples);
+        _sampleValues += samples.Values.Length;
+        if (_sampleValues > MaxSampleValues)
+        {
+            int count = 0;
+            while (_sampleValues > MaxSampleValues / 10 * 9) _sampleValues -= _samples[count++].Values.Length;
+            _samples.RemoveRange(0, count);
+        }
+        foreach (var (text, isError) in _traceMonitor.Check(name, samples).ToList()) AddMessage(text, isError);
     }
 
     private void ShowEntry(LogEntry entry)

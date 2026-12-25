@@ -1,0 +1,212 @@
+﻿NAMESPACE _GLIB
+FUNCTION_BLOCK "AddDebugTrace"
+{ S7_Optimized_Access := 'TRUE' ; Published := 'TRUE' }
+VERSION : 0.1
+//======= Add_Debug_Trace ===========================================================
+// Funktion         : Dieser Funktionsbaustein zeichnet bei jedem Aufruf die Werte von bis zu 8 Signalen auf
+//                    und sendet sie in Gruppen an KuglerLog, solange i_Enable = TRUE ist (Endlos-Trace).
+//                    Aufruf in dem Task, dessen Zyklus aufgezeichnet werden soll, z.B. in einem Weckalarm-OB.
+//                    Es darf nur eine Instanz geben, da der Puffer nur einen Schreiber haben darf.
+//
+// Eingangsparameter :
+//               i_Enable            : Aufzeichnung läuft (BOOL), steigende Flanke startet eine neue Aufzeichnung
+//               i_Name              : Name der Aufzeichnung (STRING[80])
+//               i_CycleTime         : Zykluszeit des aufrufenden Tasks in Mikrosekunden (UDINT)
+//               i_Divider           : Nur jeden n-ten Aufruf aufzeichnen (UINT)
+//               i_Signals           : Name, Einheit und aktueller Wert der Signale. Der erste leere Name beendet
+//                                     die Liste. BOOL-Signale: IsBit = TRUE und Value = 0.0 oder 1.0
+//
+// Ausgangsparameter :
+//               q_Active            : Aufzeichnung läuft (BOOL)
+//               q_Error             : Zykluszeit oder Name des ersten Signals fehlt (BOOL)
+//               q_LostSamples       : Verlorene Abtastungen dieser Aufzeichnung, weil der Puffer voll war (UDINT)
+//
+// Beispiel         :
+//               #Trace.i_Signals[0].Name := 'Position';
+//               #Trace.i_Signals[0].Unit := 'mm';
+//               #Trace.i_Signals[0].Value := #Position;
+//               #Trace(i_Enable := #TraceOn, i_Name := 'Achse 1', i_CycleTime := 10000);
+//
+// Daten (Datentyp -2, niederwertiges Byte zuerst) :
+//               0  'KT'                                   12 Abstand der Abtastungen in Mikrosekunden (UDINT)
+//               2  Version = 1 (USINT)                    16 Anzahl Abtastungen in der Gruppe (UINT)
+//               3  Anzahl Signale (USINT)                 18 Position der ersten Abtastung (UINT)
+//               4  Nummer der Aufzeichnung (UDINT)        20 je Signal: 1 = BOOL / 0 = REAL, Länge Name, Name,
+//               8  Nummer der ersten Abtastung (UDINT)       Länge Einheit, Einheit
+//               Danach je Abtastung ein REAL pro Signal. Die Zeit des Telegramms ist die der ersten Abtastung.
+//----------------------------------------------------------------------------------------
+   VAR_INPUT 
+      i_Enable : Bool;
+      i_Name : String[80];
+      i_CycleTime : UDInt;
+      i_Divider : UInt := 1;
+      i_Signals : Array[0.._.DebugTraceMaxSignal] of S_DebugTraceSignalType;
+   END_VAR
+
+   VAR_OUTPUT 
+      q_Active : Bool;
+      q_Error : Bool;
+      q_LostSamples : UDInt;
+   END_VAR
+
+   VAR 
+      Recording : UDInt;   // Nummer der Aufzeichnung
+      SampleNumber : UDInt;   // Nummer der nächsten Abtastung
+      CallCount : UInt;   // Aufrufe seit der letzten Abtastung
+      SignalCount : Int;   // Signale in der aktuellen Gruppe
+      GroupCount : Int;   // Abtastungen in der aktuellen Gruppe
+      GroupSize : Int;   // Abtastungen einer vollen Gruppe
+      Pos : Int;   // Nächstes Byte in der aktuellen Gruppe
+   END_VAR
+
+   VAR_TEMP 
+      Run : Bool;
+      Publish : Bool;
+      WriteIndex : Int;
+      NextIndex : Int;
+      Signal : Int;
+      i : Int;
+      Length : Int;
+      IntReturn : Int;
+      Period : UDInt;
+      DateTime : Date_And_Time;
+      DwordTemp : DWord;
+      WordTemp : Word;
+   END_VAR
+
+
+BEGIN
+	#Publish := FALSE;
+	#WriteIndex := DebuggingCom.Trace.WriteIndex;
+	#q_Error := #i_Enable AND (#i_CycleTime = 0 OR LEN(#i_Signals[0].Name) = 0);
+	#Run := #i_Enable AND NOT #q_Error;
+	
+	IF #Run AND NOT #q_Active THEN
+	    // Neue Aufzeichnung
+	    #Recording := #Recording + 1;
+	    #SampleNumber := 0;
+	    #CallCount := 0;
+	    #GroupCount := 0;
+	    #q_LostSamples := 0;
+	ELSIF NOT #Run AND #q_Active THEN
+	    // Angefangene Gruppe noch senden
+	    #Publish := #GroupCount > 0;
+	END_IF;
+	#q_Active := #Run;
+	
+	IF #Run THEN
+	    IF #CallCount = 0 THEN
+	        IF #GroupCount = 0 THEN
+	            // Neue Gruppe: Zeit der ersten Abtastung und Beschreibung der Signale
+	            #IntReturn := RD_LOC_T(#DateTime);
+	            DebuggingCom.Trace.Data[#WriteIndex].DataType := E_DebugDataType#DebugData;
+	            DebuggingCom.Trace.Data[#WriteIndex]."Time" := DT_TO_TOD(#DateTime);
+	            DebuggingCom.Trace.Data[#WriteIndex]."Date" := DT_TO_DATE(#DateTime);
+	            DebuggingCom.Trace.Data[#WriteIndex].Description := #i_Name;
+	            DebuggingCom.Trace.Data[#WriteIndex].DataArrayType := _.DebugTraceDataType;
+	            
+	            #Period := #i_CycleTime;
+	            IF #i_Divider > 1 THEN
+	                #Period := #i_CycleTime * UINT_TO_UDINT(#i_Divider);
+	            END_IF;
+	            
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[0] := 16#4B;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[1] := 16#54;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[2] := 16#01;
+	            #DwordTemp := UDINT_TO_DWORD(#Recording);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[4] := #DwordTemp.%B0;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[5] := #DwordTemp.%B1;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[6] := #DwordTemp.%B2;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[7] := #DwordTemp.%B3;
+	            #DwordTemp := UDINT_TO_DWORD(#SampleNumber);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[8] := #DwordTemp.%B0;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[9] := #DwordTemp.%B1;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[10] := #DwordTemp.%B2;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[11] := #DwordTemp.%B3;
+	            #DwordTemp := UDINT_TO_DWORD(#Period);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[12] := #DwordTemp.%B0;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[13] := #DwordTemp.%B1;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[14] := #DwordTemp.%B2;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[15] := #DwordTemp.%B3;
+	            
+	            #SignalCount := 0;
+	            #Pos := 20;
+	            FOR #Signal := 0 TO _.DebugTraceMaxSignal DO
+	                #Length := LEN(#i_Signals[#Signal].Name);
+	                IF #Length = 0 THEN
+	                    EXIT;
+	                END_IF;
+	                IF #i_Signals[#Signal].IsBit THEN
+	                    DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := 16#01;
+	                ELSE
+	                    DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := 16#00;
+	                END_IF;
+	                #WordTemp := INT_TO_WORD(#Length);
+	                DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos + 1] := #WordTemp.%B0;
+	                #Pos := #Pos + 2;
+	                FOR #i := 1 TO #Length DO
+	                    DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := #i_Signals[#Signal].Name[#i];
+	                    #Pos := #Pos + 1;
+	                END_FOR;
+	                #Length := LEN(#i_Signals[#Signal].Unit);
+	                #WordTemp := INT_TO_WORD(#Length);
+	                DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := #WordTemp.%B0;
+	                #Pos := #Pos + 1;
+	                FOR #i := 1 TO #Length DO
+	                    DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := #i_Signals[#Signal].Unit[#i];
+	                    #Pos := #Pos + 1;
+	                END_FOR;
+	                #SignalCount := #SignalCount + 1;
+	            END_FOR;
+	            #WordTemp := INT_TO_WORD(#SignalCount);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[3] := #WordTemp.%B0;
+	            #WordTemp := INT_TO_WORD(#Pos);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[18] := #WordTemp.%B0;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[19] := #WordTemp.%B1;
+	            
+	            // So viele Abtastungen wie Platz haben, aber mindestens eine Gruppe pro Sekunde
+	            #GroupSize := (UINT_TO_INT(_.DebugDataLengthPureData) - #Pos) / (#SignalCount * 4);
+	            IF UDINT_TO_DINT(1000000 / #Period) < #GroupSize THEN
+	                #GroupSize := MAX(IN1 := 1, IN2 := UDINT_TO_INT(1000000 / #Period));
+	            END_IF;
+	        END_IF;
+	        
+	        FOR #Signal := 0 TO #SignalCount - 1 DO
+	            #DwordTemp := REAL_TO_DWORD(#i_Signals[#Signal].Value);
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos] := #DwordTemp.%B0;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos + 1] := #DwordTemp.%B1;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos + 2] := #DwordTemp.%B2;
+	            DebuggingCom.Trace.Data[#WriteIndex].Data[#Pos + 3] := #DwordTemp.%B3;
+	            #Pos := #Pos + 4;
+	        END_FOR;
+	        #SampleNumber := #SampleNumber + 1;
+	        #GroupCount := #GroupCount + 1;
+	        #Publish := #GroupCount >= #GroupSize;
+	    END_IF;
+	    
+	    #CallCount := #CallCount + 1;
+	    IF #CallCount >= #i_Divider THEN
+	        #CallCount := 0;
+	    END_IF;
+	END_IF;
+	
+	IF #Publish THEN
+	    #WordTemp := INT_TO_WORD(#GroupCount);
+	    DebuggingCom.Trace.Data[#WriteIndex].Data[16] := #WordTemp.%B0;
+	    DebuggingCom.Trace.Data[#WriteIndex].Data[17] := #WordTemp.%B1;
+	    DebuggingCom.Trace.Data[#WriteIndex].DataSize := INT_TO_UINT(#Pos);
+	    
+	    // WriteIndex wird nur hier geschrieben und ReadIndex nur beim Senden. Deshalb darf der Baustein
+	    // das Senden jederzeit unterbrechen und umgekehrt.
+	    #NextIndex := (#WriteIndex + 1) MOD _.DebugTraceBufferSize;
+	    IF #NextIndex = DebuggingCom.Trace.ReadIndex THEN
+	        // Puffer voll: Gruppe verwerfen, KuglerLog erkennt die Lücke an der Nummer der Abtastung
+	        #q_LostSamples := #q_LostSamples + INT_TO_UDINT(#GroupCount);
+	    ELSE
+	        DebuggingCom.Trace.WriteIndex := #NextIndex;
+	    END_IF;
+	    #GroupCount := 0;
+	END_IF;
+END_FUNCTION_BLOCK
+END_NAMESPACE
+

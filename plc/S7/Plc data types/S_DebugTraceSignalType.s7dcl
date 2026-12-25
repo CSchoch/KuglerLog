@@ -1,0 +1,12 @@
+﻿NAMESPACE _GLIB
+    TYPE
+        { S7_UnitAccess := "Published" }
+        S_DebugTraceSignalType : STRUCT
+        Name : String[24];
+        Unit : String[8];
+        IsBit : Bool;
+        Value : Real;
+        END_STRUCT;
+    END_TYPE
+END_NAMESPACE
+

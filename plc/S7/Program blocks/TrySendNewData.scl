@@ -19,12 +19,14 @@ VERSION : 0.1
       usi_NextSeqNum : USInt;
       i_Temp : Int;
       TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
+      b_Trace : Bool;
+      b_String : Bool;
    END_VAR
 
 
 BEGIN
 	    // Only try to send if we have data and window space
-	    IF #Window.WindowUsed >= #Window.WindowSize OR DebuggingCom.Data.Size <= 0 OR #b_Sending OR #b_Communicate THEN
+	    IF #Window.WindowUsed >= #Window.WindowSize OR (DebuggingCom.Data.Size <= 0 AND DebuggingCom.Trace.ReadIndex = DebuggingCom.Trace.WriteIndex) OR #b_Sending OR #b_Communicate THEN
 	        RETURN;
 	    END_IF;
 	    
@@ -39,13 +41,24 @@ BEGIN
 	    #usi_NextSeqNum := GetNextTelegramNo(#usi_Lfd_Nr_Send);
 	    
 	    // Prepare the data packet
-	    #i_Temp := (DebuggingCom.Data.Index + (- (DebuggingCom.Data.Size) + _.DebugBufferSize)) MOD _.DebugBufferSize;
-	    MakeData(
-	             iq_Data := DebuggingCom.Data.Data[#i_Temp],
-	             iq_Result := #TempArray
-	    );
+	    // Messages go first, trace groups use the remaining capacity
+	    #b_Trace := DebuggingCom.Data.Size <= 0;
+	    IF #b_Trace THEN
+	        #b_String := FALSE;
+	        MakeData(
+	                 iq_Data := DebuggingCom.Trace.Data[DebuggingCom.Trace.ReadIndex],
+	                 iq_Result := #TempArray
+	        );
+	    ELSE
+	        #i_Temp := (DebuggingCom.Data.Index + (- (DebuggingCom.Data.Size) + _.DebugBufferSize)) MOD _.DebugBufferSize;
+	        #b_String := DebuggingCom.Data.Data[#i_Temp].DataType = E_DebugDataType#DebugString;
+	        MakeData(
+	                 iq_Data := DebuggingCom.Data.Data[#i_Temp],
+	                 iq_Result := #TempArray
+	        );
+	    END_IF;
 	    
-	    IF DebuggingCom.Data.Data[#i_Temp].DataType = E_DebugDataType#DebugString THEN
+	    IF #b_String THEN
 	        MakeSendData(
 	                     i_DataLength := _.DebugDataLengthString,
 	                     i_LfdNr := #usi_NextSeqNum,
@@ -81,7 +94,11 @@ BEGIN
 	    #b_Communicate := TRUE;
 	    
 	    // Update data index
-	    DebuggingCom.Data.Size := DebuggingCom.Data.Size - 1;
+	    IF #b_Trace THEN
+	        DebuggingCom.Trace.ReadIndex := (DebuggingCom.Trace.ReadIndex + 1) MOD _.DebugTraceBufferSize;
+	    ELSE
+	        DebuggingCom.Data.Size := DebuggingCom.Data.Size - 1;
+	    END_IF;
 END_FUNCTION
 END_NAMESPACE
 

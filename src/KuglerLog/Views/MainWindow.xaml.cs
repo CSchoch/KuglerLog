@@ -307,6 +307,7 @@ public partial class MainWindow : Window
                 ShowActivated = false // the arrow keys stay in the list and show the next entries
             };
             _dataWindow.Closed += (_, _) => _dataWindow = null;
+            _dataWindow.CurveRequested += (_, name) => ShowTrace(name);
             _dataWindow.Show();
         }
         _dataWindow.ShowEntry(entry);
@@ -315,7 +316,75 @@ public partial class MainWindow : Window
     /// <summary>While the data window is open, it follows the selection.</summary>
     private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.Count > 0 && e.AddedItems[^1] is LogEntry entry) _dataWindow?.ShowEntry(entry);
+        if (e.AddedItems.Count == 0 || e.AddedItems[^1] is not LogEntry entry) return;
+        _dataWindow?.ShowEntry(entry);
+        if (_traceWindow is not null && _traceEntries.IndexOf(entry) is var row and >= 0) _traceWindow.ShowRow(row);
+    }
+
+    // ── Curves of the entries in the list ─────────────────────────────────────
+
+    private TraceWindow? _traceWindow;
+    private List<LogEntry> _traceEntries = []; // that the curves were made from
+    private List<TraceSamples> _traceSamples = [];
+
+    private void MiTrace_Click(object sender, RoutedEventArgs e) => ShowTrace();
+
+    private void ShowTrace(string? signal = null)
+    {
+        if (_traceWindow is null)
+        {
+            (_traceEntries, _traceSamples) = ([], []); // the new window has no curves yet
+            _traceWindow = new TraceWindow(ReadCurves, isLive: true, _vm.Bookmarks) { Owner = this };
+            _traceWindow.Closed += (_, _) => _traceWindow = null;
+            _traceWindow.RowChosen += (_, row) => SelectEntry(_traceEntries[row]);
+            _traceWindow.Show();
+        }
+        _traceWindow.Activate();
+        if (signal is not null) _traceWindow.ShowSignal(signal);
+    }
+
+    /// <summary>Makes the curves in the background. Returns null if nothing has changed.</summary>
+    private async Task<TraceData?> ReadCurves(CancellationToken token)
+    {
+        var entries = _vm.GetEntries();
+        var samples = _vm.GetSamples();
+        if (IsSame(_traceEntries, entries) && IsSame(_traceSamples, samples)) return null;
+        var data = await Task.Run(() => TraceData.Build(new ListRows(entries, samples), token), token);
+        (_traceEntries, _traceSamples) = (entries, samples);
+        return data;
+    }
+
+    private static bool IsSame<T>(List<T> old, List<T> now) where T : class =>
+        old.Count == now.Count && (now.Count == 0 || ReferenceEquals(old[^1], now[^1]));
+
+    private void SelectEntry(LogEntry entry)
+    {
+        int index = _vm.FilteredEntries.IndexOf(entry);
+        if (index < 0)
+        {
+            _vm.StatusText = "Der Eintrag ist in der Liste nicht sichtbar. Filter und Suche prüfen.";
+            return;
+        }
+        lvLog.SelectedIndex = index;
+        lvLog.ScrollIntoView(entry);
+        _scrolledUp = true; // stays there although new entries arrive
+    }
+
+    // ── Saved logs ────────────────────────────────────────────────────────────
+
+    private void MiOpenLogs_Click(object sender, RoutedEventArgs e)
+    {
+        var ofd = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter      = "Log Dateien (*.txt)|*.txt|Alle Dateien (*.*)|*.*",
+            Title       = "Protokolle öffnen",
+            Multiselect = true
+        };
+        string? dir = System.IO.Path.GetDirectoryName(_vm.LogFilePath);
+        if (System.IO.Directory.Exists(dir)) ofd.InitialDirectory = dir;
+        if (ofd.ShowDialog(this) != true) return;
+        // Without an owner, so that it can lie behind the main window
+        new SavedLogWindow(ofd.FileNames).Show();
     }
 
     // ── Log file ──────────────────────────────────────────────────────────────

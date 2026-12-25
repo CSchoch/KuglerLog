@@ -44,6 +44,25 @@ public sealed class TcpDebugConnectionTests : IDisposable
     // ── Telegrams ─────────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task Samples_come_as_one_entry_without_a_raw_entry()
+    {
+        await ConnectAsync();
+        Assert.Equal("1:13", await _plc.SendAndReadAckAsync(Telegram.Trace(1, "Achse 1", Time, 3, 360, 1.5f, 2)));
+        var entry = Assert.Single(_all);
+        Assert.Equal(("Achse 1", Time, "10:20:30:123", "Steuerung, Binär"),
+                     (entry.Text, entry.DeviceTime, entry.DeviceTimeFormatted, entry.EntryTypeLabel));
+        Assert.Equal([1.5f, 2], entry.Samples!.Values);
+    }
+
+    [Fact]
+    public async Task Damaged_samples_are_kept_as_an_error()
+    {
+        await ConnectAsync();
+        Assert.Equal("1:13", await _plc.SendAndReadAckAsync(Telegram.Type03(1, "Achse 1", Time, -2, [.. "KT"u8, 2])));
+        Assert.StartsWith("Parse-Fehler Typ 3: Trace-Format 2", Messages.Single().Text);
+    }
+
+    [Fact]
     public async Task Receives_all_telegram_types_and_answers_them()
     {
         _connection.SetShowDate(true);

@@ -1,0 +1,64 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Looks that the windows with a log list share -->
+
+    <!-- Error colours; with high contrast the colours of the user are kept -->
+    <SolidColorBrush x:Key="ErrorBrush" Color="#B3261E"/>
+    <SolidColorBrush x:Key="ErrorBackground" Color="#FDE7E9"/>
+
+    <Style x:Key="InputBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Padding" Value="2"/>
+    </Style>
+
+    <Style x:Key="BarButton" TargetType="ButtonBase">
+        <Setter Property="Padding" Value="10,3"/>
+        <Setter Property="Margin" Value="6,2,0,2"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- Looks like a link, so that rows with data are not higher than the others -->
+    <Style x:Key="DataLink" TargetType="Button">
+        <Setter Property="Content" Value="Anzeigen"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline" Background="Transparent"
+                               Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- No BasedOn: the list picks the template for rows with columns itself -->
+    <Style x:Key="LogRow" TargetType="ListViewItem">
+        <!-- The left edge is there in every row, so error rows are not moved -->
+        <Setter Property="BorderThickness" Value="4,0,0,0"/>
+        <!-- The theme has a fixed dark blue, which is unreadable on a black background -->
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+        <Setter Property="AutomationProperties.Name">
+            <Setter.Value>
+                <MultiBinding StringFormat="{}{0}, {1}, {2}">
+                    <Binding Path="AddedFormatted"/>
+                    <Binding Path="Text"/>
+                    <Binding Path="EntryTypeLabel"/>
+                </MultiBinding>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsError}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+            </DataTrigger>
+            <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsError}" Value="True"/>
+                    <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="False"/>
+                </MultiDataTrigger.Conditions>
+                <Setter Property="Background" Value="{StaticResource ErrorBackground}"/>
+            </MultiDataTrigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>
