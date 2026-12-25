@@ -35,7 +35,7 @@
             <RowDefinition Height="*"/>     <!-- log list -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
             <RowDefinition Height="Auto"/>  <!-- list follows or has stopped -->
-            <RowDefinition Height="Auto"/>  <!-- bottom bar -->
+            <RowDefinition Height="Auto"/>  <!-- result of the last action -->
         </Grid.RowDefinitions>
 
         <!-- ── Top bar ─────────────────────────────────────────────────── -->
@@ -121,6 +121,18 @@
                                 <Separator/>
                                 <MenuItem Header="Protokolle öffnen…" Click="MiOpenLogs_Click"/>
                                 <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
+                                <MenuItem x:Name="miLogFile" Header="Protokolldatei…" Click="MiLogFile_Click"
+                                          AutomationProperties.HelpText="{Binding Data.LogFilePath, Source={StaticResource Proxy}}">
+                                    <MenuItem.HeaderTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,3">
+                                                <TextBlock Text="{Binding}"/>
+                                                <TextBlock Text="{Binding Data.LogFilePath, Source={StaticResource Proxy}}"
+                                                           FontSize="11" MaxWidth="360" TextWrapping="Wrap" HorizontalAlignment="Left"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </MenuItem.HeaderTemplate>
+                                </MenuItem>
                                 <Separator/>
                                 <MenuItem Header="Importieren…" Click="MiImport_Click"/>
                                 <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
@@ -322,7 +334,7 @@
         </StackPanel>
 
         <!-- Whether the list follows the new entries; the button is there while it has stopped -->
-        <DockPanel Grid.Row="3" Margin="6,2,6,0">
+        <DockPanel Grid.Row="3" Margin="6,2,6,3">
             <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
                     Visibility="Hidden" Click="BtNewest_Click"/>
             <TextBlock x:Name="tbFollow" Text="Anzeige folgt den neuesten Einträgen." Margin="5,0,0,0"
@@ -330,40 +342,19 @@
                        AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
 
-        <!-- ── Bottom bar ──────────────────────────────────────────────── -->
-        <Grid Grid.Row="4" Margin="6,3">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <Label Content="Protokoll_datei:" Target="{Binding ElementName=tbLogFile}" VerticalAlignment="Center"/>
-            <TextBox x:Name="tbLogFile" Grid.Column="1" Style="{StaticResource InputBox}"
-                     Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
-                     ToolTip="{Binding LogFilePath}"/>
-            <Button Grid.Column="2" Content="…" Width="26" Margin="4,0,0,0" VerticalAlignment="Center"
-                    AutomationProperties.Name="Protokolldatei auswählen"
-                    ToolTip="Protokolldatei auswählen" Click="BtLogFile_Click"/>
-
-            <!-- Result of the last action on its own line, so a long text doesn't push the file name away -->
-            <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="5,3,5,1" TextWrapping="Wrap"
-                       Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
-                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding StatusText}" Value="">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
-        </Grid>
+        <!-- ── Result of the last action ───────────────────────────────── -->
+        <TextBlock Grid.Row="4" Margin="11,0,11,4" TextWrapping="Wrap"
+                   Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
+                   Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding StatusText}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
     </Grid>
 </Window>

@@ -584,11 +584,16 @@ public sealed class MainWindowTests : IDisposable
     [Fact]
     public Task Log_file_can_be_chosen() => Test(async (window, vm) =>
     {
-        var button = Ui.Find<Button>(window, b => b.ToolTip as string == "Protokolldatei auswählen");
-        await SystemDialog.ChooseFile(() => Ui.Click(button), null);
+        await SystemDialog.ChooseFile(() => Ui.Click(window.miLogFile), null);
         Assert.Equal(_log, vm.LogFilePath);
-        await SystemDialog.ChooseFile(() => Ui.Click(button), _folder.File("Neu.txt"));
+        await SystemDialog.ChooseFile(() => Ui.Click(window.miLogFile), _folder.File("Neu.txt"));
         Assert.Equal(_folder.File("Neu.txt"), vm.LogFilePath);
+
+        // The menu shows where the entries are saved
+        Ui.Click(window.btExtras);
+        await Ui.Idle();
+        Ui.Find<TextBlock>(window.miLogFile, t => t.Text == _folder.File("Neu.txt"));
+        window.extrasMenu.IsOpen = false;
     });
 
     [Fact]

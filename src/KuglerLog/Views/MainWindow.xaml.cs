@@ -503,13 +503,13 @@ public partial class MainWindow : Window
 
     // ── Log file ──────────────────────────────────────────────────────────────
 
-    private void BtLogFile_Click(object sender, RoutedEventArgs e)
+    private void MiLogFile_Click(object sender, RoutedEventArgs e)
     {
         var sfd = new Microsoft.Win32.SaveFileDialog
         {
             Filter          = "Log Dateien (*.txt)|*.txt|Alle Dateien (*.*)|*.*",
             DefaultExt      = ".txt",
-            Title           = "Logdatei auswählen",
+            Title           = "Protokolldatei auswählen",
             OverwritePrompt = false // an existing file is continued, not overwritten
         };
         string? dir = System.IO.Path.GetDirectoryName(_vm.LogFilePath);
