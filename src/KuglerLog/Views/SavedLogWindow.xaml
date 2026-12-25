@@ -23,6 +23,9 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="6">
                 <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" VerticalAlignment="Center" Margin="0,0,12,0"
+                          Visibility="{Binding HasBinary, Converter={StaticResource BoolToVisConverter}}"
+                          ToolTip="Auch die Abtastwerte der Kurven als Einträge zeigen"/>
                 <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <Button x:Name="btTrace" Content="_Kurven…" Style="{StaticResource BarButton}" Click="BtTrace_Click"

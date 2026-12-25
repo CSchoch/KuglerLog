@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -24,7 +25,8 @@ public sealed partial class TraceChoice(TraceSignal signal) : ObservableObject
     [ObservableProperty] private string _first = "";
     [ObservableProperty] private string _second = "";
     [ObservableProperty] private string _difference = "";
-    [ObservableProperty] private bool _hasDifference;
+    [ObservableProperty] private string _low = "";
+    [ObservableProperty] private string _high = "";
 
     public string Label => Signal.Label;
     public string LabelWithCount => $"{Label}  ({Signal.Count.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))})";
@@ -36,9 +38,11 @@ public partial class TraceWindow : Window
     private readonly Func<CancellationToken, Task<TraceData?>> _read;
     private readonly CancellationTokenSource _closed = new();
     private readonly List<TraceChoice> _choices = [];
-    private readonly List<TraceChoice> _selected = []; // in the order of selection
+    private readonly ObservableCollection<TraceChoice> _selected = []; // in the order of selection
     private List<TraceCurve> _curves = [];
     private TraceData _data = TraceData.Empty;
+    private readonly bool _isLive;
+    private bool _isRunning = true;
     private string? _wanted; // signal to show as soon as the values are there
 
     /// <summary>The user has clicked the mark of a message.</summary>
@@ -52,24 +56,36 @@ public partial class TraceWindow : Window
     public TraceWindow(Func<CancellationToken, Task<TraceData?>> read, bool isLive)
     {
         InitializeComponent();
-        _read = read;
+        (_read, _isLive) = (read, isLive);
+        lbValues.ItemsSource = _selected;
+        endless.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
+        cbWindow.ItemsSource = TimeWindows;
+        cbWindow.SelectedIndex = 0;
+        (btTracks.IsChecked, miCommon.IsChecked, miPoints.IsChecked, miLight.IsChecked) = _look;
+        ApplyLook();
+        ShowState();
         view.CursorsMoved   += (_, _) => ShowValues();
+        view.RangeChanged   += (_, _) => ShowRange();
+        view.CurveClicked   += (_, curve) => lbValues.SelectedIndex = curve;
+        timeBar.Changed     += (_, part) => ChooseTime(part.From, part.To);
+        valueBar.Changed    += (_, part) => ChooseValues(part.From, part.To);
         view.MessageClicked += (_, row) => RowChosen?.Invoke(this, row);
         Closed += (_, _) => _closed.Cancel();
         FirstRead = ReadAsync();
-        _ = FollowAsync(isLive);
+        _ = FollowAsync();
     }
 
-    private async Task FollowAsync(bool isLive)
+    private async Task FollowAsync()
     {
         await FirstRead;
         if (_choices.Count > 0 && _selected.Count == 0 && !_closed.IsCancellationRequested) btSignals.IsChecked = true;
         long duration = 0;
-        while (isLive && !_closed.IsCancellationRequested)
+        while (_isLive && !_closed.IsCancellationRequested)
         {
             // A long list on a slow PC is read less often
             try { await Task.Delay((int)Math.Clamp(duration * 5, 1000, 60_000), _closed.Token); }
             catch (OperationCanceledException) { return; }
+            if (!_isRunning) continue;
             long start = Environment.TickCount64;
             await ReadAsync();
             duration = Environment.TickCount64 - start;
@@ -82,31 +98,73 @@ public partial class TraceWindow : Window
         {
             var data = await _read(_closed.Token);
             if (_closed.IsCancellationRequested) return;
-            if (data is not null) SetData(data);
+            if (data is not null && (_isRunning || _data.End == 0))
+            {
+                var loaded = new Dictionary<(string, string, bool), TraceCurve>();
+                var wanted = _selected.Select(c => c.Signal.Key).ToHashSet();
+                foreach (var signal in data.Signals.Where(s => s.IsSampled && wanted.Contains(s.Key)))
+                    loaded[signal.Key] = await data.CurveAsync(signal, _closed.Token);
+                if (_closed.IsCancellationRequested) return;
+                _loaded = loaded;
+                SetData(data);
+            }
             ShowHint();
         }
         catch (Exception) when (_closed.IsCancellationRequested) { /* the window is closed */ }
         catch (AggregateException ex) // from several threads, for example if a USB stick was removed
         {
-            tbHint.Text = $"Werte können nicht gelesen werden: {FileErrorText.Describe(ex.InnerException!)}";
+            ShowError(ex);
         }
     }
+
+    private void ShowError(AggregateException ex)
+    {
+        tbHint.Text = $"Werte können nicht gelesen werden: {FileErrorText.Describe(ex.InnerException!)}";
+        tbHint.Visibility = Visibility.Visible;
+    }
+
+    // Curves of sampled signals. They are read when they are needed, because there can be very many values.
+    private Dictionary<(string, string, bool), TraceCurve> _loaded = [];
+    private bool _isLoading;
+
+    private async Task LoadSamplesAsync()
+    {
+        if (_isLoading) return;
+        _isLoading = true;
+        try
+        {
+            while (_selected.FirstOrDefault(c => c.Signal.IsSampled && !_loaded.ContainsKey(c.Signal.Key)) is { } choice)
+            {
+                var (data, signal) = (_data, choice.Signal);
+                var curve = await data.CurveAsync(signal, _closed.Token);
+                if (data != _data) continue; // newer values have arrived in the meantime
+                _loaded[signal.Key] = curve;
+                ShowCurves();
+            }
+        }
+        catch (Exception) when (_closed.IsCancellationRequested) { /* the window is closed */ }
+        catch (AggregateException ex) { ShowError(ex); }
+        finally { _isLoading = false; }
+    }
+
+    /// <summary>Done when the curves of all selected signals are there.</summary>
+    internal Task Loading { get; private set; } = Task.CompletedTask;
 
     private void SetData(TraceData data)
     {
         _data = data;
-        var known = _choices.ToDictionary(c => (c.Signal.Source, c.Signal.Name));
-        var found = new HashSet<(string, string)>();
+        var known = _choices.ToDictionary(c => c.Signal.Key);
+        var found = new HashSet<(string, string, bool)>();
         foreach (var signal in data.Signals)
         {
-            found.Add((signal.Source, signal.Name));
-            if (known.TryGetValue((signal.Source, signal.Name), out var choice)) choice.Signal = signal;
+            found.Add(signal.Key);
+            if (known.TryGetValue(signal.Key, out var choice)) choice.Signal = signal;
             else _choices.Add(NewChoice(signal));
         }
         // A selected signal stays when its last value has left the list
-        _choices.RemoveAll(c => !c.IsSelected && !found.Contains((c.Signal.Source, c.Signal.Name)));
-        foreach (var gone in _choices.Where(c => !found.Contains((c.Signal.Source, c.Signal.Name))))
-            gone.Signal = new TraceSignal(gone.Signal.Name, gone.Signal.Source, 0) { IsBit = gone.Signal.IsBit };
+        _choices.RemoveAll(c => !c.IsSelected && !found.Contains(c.Signal.Key));
+        foreach (var gone in _choices.Where(c => !found.Contains(c.Signal.Key)))
+            gone.Signal = new TraceSignal(gone.Signal.Name, gone.Signal.Source, 0, gone.Signal.IsSampled) { IsBit = gone.Signal.IsBit, Unit = gone.Signal.Unit };
 
         view.SetData(data);
         ShowCurves();
@@ -126,7 +184,7 @@ public partial class TraceWindow : Window
                 _selected.Add(choice);
             }
             else _selected.Remove(choice);
-            lbValues.ItemsSource = _selected.ToList();
+            if (lbValues.SelectedIndex < 0) lbValues.SelectedIndex = 0; // the axis belongs to it
             btSave.IsEnabled = _selected.Count > 0;
             ShowCurves();
             ShowHint();
@@ -177,19 +235,37 @@ public partial class TraceWindow : Window
         e.Handled = true;
     }
 
-    // Colours that can also be told apart with a colour vision deficiency, for a light and a dark
-    // background. From the ninth signal on they repeat with a dashed line.
+    private void LbValues_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Delete) MiRemove_Click(sender, e);
+    }
+
+    private void MiRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (lbValues.SelectedItem is TraceChoice choice) choice.IsSelected = false;
+    }
+
+    // Colours that can also be told apart with a colour vision deficiency, for a light and a black
+    // background. The black one starts like the SIMOTION trace. From the ninth signal on they repeat with a dashed line.
     private static readonly string[] Light = ["#257DE0", "#F47230", "#00B894", "#F2A600", "#EE7FAC", "#008A17", "#6A4CE2", "#EC4647"];
-    private static readonly string[] Dark  = ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#EB6263"];
+    private static readonly string[] Dark  = ["#FF7F3F", "#F2F200", "#1FB141", "#FF5CC8", "#F04848", "#3AA0FF", "#20D0D0", "#B48CFF"];
 
     /// <summary>The first look that no other selected signal has, so that a signal keeps its colour.</summary>
     private Pen FreePen()
     {
         int number = 0;
-        while (_selected.Any(s => (int)s.Pen!.GetValue(NumberProperty) == number)) number++;
-        var background = SystemColors.WindowColor;
-        var colors = background.R + background.G + background.B < 384 ? Dark : Light;
-        var pen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[number % colors.Length])), 1.75)
+        while (_selected.Any(s => NumberOf(s) == number)) number++;
+        return MakePen(number);
+    }
+
+    private static int NumberOf(TraceChoice choice) => (int)choice.Pen!.GetValue(NumberProperty);
+
+    private Pen MakePen(int number)
+    {
+        var window = SystemColors.WindowColor;
+        bool isLight = SystemParameters.HighContrast ? window.R + window.G + window.B >= 384 : miLight.IsChecked;
+        var colors = isLight ? Light : Dark;
+        var pen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[number % colors.Length])), 1.5)
         {
             LineJoin  = PenLineJoin.Round,
             DashStyle = number < colors.Length ? DashStyles.Solid : new DashStyle([4, 2], 0)
@@ -204,17 +280,33 @@ public partial class TraceWindow : Window
 
     // ── Curves and values ─────────────────────────────────────────────────────
 
-    private void Layout_Checked(object sender, RoutedEventArgs e)
+    // Kept until the program ends
+    private static (bool Tracks, bool Common, bool Points, bool Light) _look = (false, false, true, false);
+
+    internal static void ResetLook() => _look = (false, false, true, false);
+
+    private void Look_Click(object sender, RoutedEventArgs e) => ApplyLook();
+
+    private void ApplyLook()
     {
-        if (IsInitialized) ShowCurves();
+        _look = (btTracks.IsChecked == true, miCommon.IsChecked, miPoints.IsChecked, miLight.IsChecked);
+        (view.InTracks, view.HasCommonScale, view.ShowsPoints, view.IsLight) = _look;
+        foreach (var choice in _selected) choice.Pen = MakePen(NumberOf(choice));
+        ShowCurves();
     }
 
     private void ShowCurves()
     {
-        _curves = _selected.Select(c => _data.Curve(c.Signal)).ToList();
-        view.SetCurves(_curves, _selected.Select(c => c.Pen!).ToList(), rbOverlay.IsChecked == true);
+        _curves = _selected.Select(c => !c.Signal.IsSampled ? _data.Curve(c.Signal)
+                                        : _loaded.GetValueOrDefault(c.Signal.Key) ?? new SampleCurve(new TraceSignal(c.Signal.Name, c.Signal.Source, 0, true)
+                                                                                                    { IsBit = c.Signal.IsBit, Unit = c.Signal.Unit }, []))
+                           .ToList();
+        view.SetCurves(_curves, _selected.Select(c => c.Pen!).ToList(), lbValues.SelectedIndex);
         ShowValues();
+        if (!_isLoading) Loading = LoadSamplesAsync();
     }
+
+    private void LbValues_SelectionChanged(object sender, SelectionChangedEventArgs e) => view.Select(lbValues.SelectedIndex);
 
     private void ShowValues()
     {
@@ -223,14 +315,93 @@ public partial class TraceWindow : Window
             var choice = _selected[i];
             double? first = _curves[i].ValueAt(view.Cursor1), second = _curves[i].ValueAt(view.Cursor2);
             bool isBit = choice.Signal.IsBit;
-            choice.First         = TraceScale.Value(first, isBit);
-            choice.Second        = TraceScale.Value(second, isBit);
-            choice.HasDifference = !isBit;
-            choice.Difference    = isBit ? "" : TraceScale.Value(second - first, false);
+            choice.First      = TraceScale.Value(first, isBit);
+            choice.Second     = TraceScale.Value(second, isBit);
+            choice.Difference = isBit ? "" : TraceScale.Value(second - first, false);
         }
         tbCursors.Text = _data.End == 0 ? ""
-            : $"T1  {LogEntry.FormatAdded(new DateTime(view.Cursor1), true)}     T2  {LogEntry.FormatAdded(new DateTime(view.Cursor2), true)}     "
+            : $"t1  {LogEntry.FormatAdded(new DateTime(view.Cursor1), true)}     t2  {LogEntry.FormatAdded(new DateTime(view.Cursor2), true)}     "
               + $"Δt  {TraceScale.Duration(view.Cursor2 - view.Cursor1)}";
+    }
+
+    // ── Visible range ─────────────────────────────────────────────────────────
+
+    private void ShowRange()
+    {
+        double whole = view.FullTo - view.FullFrom;
+        timeBar.Show((view.From - view.FullFrom) / whole, (view.To - view.FullFrom) / whole);
+
+        int axis = view.AxisCurve;
+        valueBar.IsEnabled = axis >= 0;
+        if (axis < 0) valueBar.Show(0, 1);
+        else
+        {
+            var (low, high) = view.ScaleOf(axis);
+            var all = view.WholeScale(axis);
+            valueBar.Show((low - all.Low) / (all.High - all.Low), (high - all.Low) / (all.High - all.Low));
+        }
+        // While signals are added or removed, the list is ahead of the curves
+        for (int i = 0; i < _curves.Count && _curves.Count == _selected.Count; i++)
+        {
+            var (low, high) = view.ScaleOf(i);
+            bool isBit = _selected[i].Signal.IsBit;
+            _selected[i].Low  = isBit ? "" : TraceScale.ValueLabel(low, (high - low) / 100);
+            _selected[i].High = isBit ? "" : TraceScale.ValueLabel(high, (high - low) / 100);
+        }
+    }
+
+    private void ChooseTime(double from, double to)
+    {
+        double whole = view.FullTo - view.FullFrom;
+        view.SetRange(view.FullFrom + (long)(from * whole), view.FullFrom + (long)(to * whole));
+    }
+
+    private void ChooseValues(double from, double to)
+    {
+        if (view.AxisCurve is < 0) return;
+        var (low, high) = view.WholeScale(view.AxisCurve);
+        view.SetScale(view.AxisCurve, low + from * (high - low), low + to * (high - low));
+    }
+
+    // ── Endless trace ─────────────────────────────────────────────────────────
+
+    /// <summary>Time that is visible while the curves run along; null for everything.</summary>
+    public sealed record TimeWindow(string Text, TimeSpan? Length);
+
+    private static readonly TimeWindow[] TimeWindows =
+    [
+        new("Alles", null), new("10 s", TimeSpan.FromSeconds(10)), new("1 min", TimeSpan.FromMinutes(1)),
+        new("5 min", TimeSpan.FromMinutes(5)), new("15 min", TimeSpan.FromMinutes(15)), new("1 h", TimeSpan.FromHours(1)),
+        new("8 h", TimeSpan.FromHours(8))
+    ];
+
+    private void BtStart_Click(object sender, RoutedEventArgs e)
+    {
+        _isRunning = true;
+        ShowState();
+        ShowNewest();
+        _ = ReadAsync(); // what has arrived in the meantime
+    }
+
+    private void BtStop_Click(object sender, RoutedEventArgs e)
+    {
+        _isRunning = false;
+        ShowState();
+    }
+
+    private void ShowState()
+    {
+        tbState.Text = _isRunning ? "Endlostrace läuft" : "Endlostrace angehalten";
+        btStop.IsEnabled = _isRunning;
+    }
+
+    private void CbWindow_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowNewest();
+
+    private void ShowNewest()
+    {
+        if (_data.End == 0) return;
+        if (((TimeWindow)cbWindow.SelectedItem).Length is { } length) view.ShowEnd(length.Ticks);
+        else view.ShowAll();
     }
 
     private void ShowHint()
@@ -247,6 +418,10 @@ public partial class TraceWindow : Window
     }
 
     private void BtAll_Click(object sender, RoutedEventArgs e) => view.ShowAll();
+
+    private void BtScale_Click(object sender, RoutedEventArgs e) => view.ScaleAutomatically();
+
+    private void BtBack_Click(object sender, RoutedEventArgs e) => view.ZoomBack();
 
     private void BtCursors_Click(object sender, RoutedEventArgs e) => view.PlaceCursors();
 
