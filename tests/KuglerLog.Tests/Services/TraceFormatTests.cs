@@ -38,6 +38,23 @@ public class TraceFormatTests
                      + "# 12.5;0;TRUE\r\n# 12.6;-0.25;FALSE\r\n", Log(TraceFormat.Read(Time, FromController)));
 
     [Fact]
+    public async Task Group_of_a_controller_becomes_a_curve_of_the_saved_log()
+    {
+        using var folder = new TempFolder();
+        string path = folder.File("Log.txt");
+        var samples = TraceFormat.Read(Time, FromController);
+        Assert.True(new CsvExportService { LogFilePath = path }.Write([LogEntry.CreateSamples(Time.AddSeconds(1), "Achse 1", samples, false)]));
+
+        var token = TestContext.Current.CancellationToken;
+        using var log = await SavedLog.OpenAsync([path], token);
+        var data = TraceData.Build(log, token);
+        Assert.Equal(["Position [mm]", "Drehzahl [1/min]", "Freigabe"], data.Signals.Select(s => s.Label));
+        var curve = data.Curve(data.Signals[0], token);
+        Assert.Equal([12.5f, 12.6f], Enumerable.Range(0, curve.Count).Select(i => (float)curve.ValueOf(i)));
+        Assert.Equal([Time, Time.AddMilliseconds(10)], Enumerable.Range(0, curve.Count).Select(i => new DateTime(curve.TimeOf(i))));
+    }
+
+    [Fact]
     public void Short_cycle_and_special_characters_are_written()
     {
         var data = Telegram.TraceData(3, 360, 500, 1);

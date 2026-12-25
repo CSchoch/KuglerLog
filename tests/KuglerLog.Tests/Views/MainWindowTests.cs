@@ -503,6 +503,35 @@ public sealed class MainWindowTests : IDisposable
     });
 
     [Fact]
+    public Task Samples_of_the_controller_are_shown_while_they_arrive() => Test(async (window, vm) =>
+    {
+        void Receive(uint number) => vm.AddEntry(LogEntry.CreateSamples(DateTime.Now, "Achse 1",
+            new TraceSamples(Start.AddMilliseconds(number * 10), 1, number, 10, [new("Weg", "mm", false)], new float[100]), true));
+
+        async Task<TraceWindow> Open()
+        {
+            Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Kurven…"));
+            var opened = window.OwnedWindows.OfType<TraceWindow>().Single();
+            await opened.FirstRead;
+            return opened;
+        }
+
+        Receive(0);
+        var trace = await Open();
+        trace.ShowSignal("Weg");
+        TraceChoice Weg() => trace.lbValues.Items.Cast<TraceChoice>().Single();
+        Assert.Equal(100, Weg().Signal.Count);
+        Receive(100); // the list does not change
+        await Wait.Until(() => Weg().Signal.Count == 200, "new samples");
+        trace.Close();
+
+        trace = await Open(); // nothing new since then
+        trace.ShowSignal("Weg");
+        Assert.Equal(200, Weg().Signal.Count);
+        trace.Close();
+    });
+
+    [Fact]
     public Task Saved_logs_are_opened_from_the_menu() => Test(async (window, vm) =>
     {
         new CsvExportService { LogFilePath = _log }.Write([Entry(1), Entry(2)]);

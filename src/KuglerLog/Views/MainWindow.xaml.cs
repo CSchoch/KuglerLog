@@ -325,6 +325,7 @@ public partial class MainWindow : Window
 
     private TraceWindow? _traceWindow;
     private List<LogEntry> _traceEntries = []; // that the curves were made from
+    private List<TraceSamples> _traceSamples = [];
 
     private void MiTrace_Click(object sender, RoutedEventArgs e) => ShowTrace();
 
@@ -332,6 +333,7 @@ public partial class MainWindow : Window
     {
         if (_traceWindow is null)
         {
+            (_traceEntries, _traceSamples) = ([], []); // the new window has no curves yet
             _traceWindow = new TraceWindow(ReadCurves, isLive: true) { Owner = this };
             _traceWindow.Closed += (_, _) => _traceWindow = null;
             _traceWindow.RowChosen += (_, row) => SelectEntry(_traceEntries[row]);
@@ -345,11 +347,15 @@ public partial class MainWindow : Window
     private async Task<TraceData?> ReadCurves(CancellationToken token)
     {
         var entries = _vm.GetEntries();
-        if (_traceEntries.Count == entries.Count && (entries.Count == 0 || _traceEntries[^1] == entries[^1])) return null;
-        var data = await Task.Run(() => TraceData.Build(new ListRows(entries), token), token);
-        _traceEntries = entries;
+        var samples = _vm.GetSamples();
+        if (IsSame(_traceEntries, entries) && IsSame(_traceSamples, samples)) return null;
+        var data = await Task.Run(() => TraceData.Build(new ListRows(entries, samples), token), token);
+        (_traceEntries, _traceSamples) = (entries, samples);
         return data;
     }
+
+    private static bool IsSame<T>(List<T> old, List<T> now) where T : class =>
+        old.Count == now.Count && (now.Count == 0 || ReferenceEquals(old[^1], now[^1]));
 
     private void SelectEntry(LogEntry entry)
     {
