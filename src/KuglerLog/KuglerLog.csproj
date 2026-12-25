@@ -28,4 +28,8 @@
     <EmbeddedResource Include="Views\Pascal.xshd" LogicalName="Pascal.xshd" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="KuglerLog.Tests" />
+  </ItemGroup>
+
 </Project>

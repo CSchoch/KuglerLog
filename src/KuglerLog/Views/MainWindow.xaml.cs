@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -46,6 +48,7 @@ public partial class MainWindow : Window
         // Hook WndProc for USB device change messages
         var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         source?.AddHook(_usb.WndProc);
+        _ = _vm.FindUsbDriveAsync();
     }
 
     /// <summary>Warns before entries are lost that could not be written to the log file.</summary>
@@ -184,6 +187,13 @@ public partial class MainWindow : Window
             _focusIsNew = false;
         }
 
+        if (e.Key == Key.Enter && lvLog.SelectedItem is LogEntry selected)
+        {
+            ShowData(selected);
+            e.Handled = true;
+            return;
+        }
+
         if (_jumpText == "") return;
         if (e.Key == Key.Space) JumpTo(_jumpText + " "); // the list would select with it
         else if (e.Key == Key.Back) JumpTo(_jumpText[..^1]);
@@ -263,23 +273,39 @@ public partial class MainWindow : Window
     /// <summary>Gives the "Text" column the width that the other columns leave.</summary>
     private void FitTextColumn()
     {
-        const double border = 10, minimum = 100;
+        const double border = 16, minimum = 100; // frame of the list and left edge of the rows
         double others = ((GridView)lvLog.View).Columns.Where(c => c != colText).Sum(c => c.ActualWidth);
         double free = lvLog.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - border;
         colText.Width = Math.Max(minimum, free);
     }
 
-    // ── Double-click → Data Display ───────────────────────────────────────────
+    // ── Data window: double-click, Enter or the link in the "Daten" column ───
 
     private DataDisplayWindow? _dataWindow; // stays open next to the main window
 
     private void LvLog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (lvLog.SelectedItem is not LogEntry entry) return;
+        if (lvLog.SelectedItem is LogEntry entry) ShowData(entry);
+    }
+
+    private void BtData_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not LogEntry entry) return;
+        lvLog.SelectedItem = entry; // the button takes the click that would select the row
+        FocusSelectedEntry();
+        ShowData(entry);
+    }
+
+    private void ShowData(LogEntry entry)
+    {
         if (_dataWindow is null)
         {
-            if (string.IsNullOrEmpty(entry.Data)) return;
-            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel()) { Owner = this };
+            if (!entry.HasData) return;
+            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel())
+            {
+                Owner         = this,
+                ShowActivated = false // the arrow keys stay in the list and show the next entries
+            };
             _dataWindow.Closed += (_, _) => _dataWindow = null;
             _dataWindow.Show();
         }
@@ -310,6 +336,35 @@ public partial class MainWindow : Window
             sfd.FileName = System.IO.Path.GetFileName(_vm.LogFilePath);
         }
         if (sfd.ShowDialog(this) == true) _vm.LogFilePath = sfd.FileName;
+    }
+
+    /// <summary>Tells a screen reader that a text with LiveSetting has changed; WPF doesn't do it itself.</summary>
+    private void LiveText_TargetUpdated(object? sender, DataTransferEventArgs e)
+    {
+        if (!AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        UIElementAutomationPeer.CreatePeerForElement((UIElement)e.TargetObject)
+            ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    // ── Toolbar buttons ───────────────────────────────────────────────────────
+
+    private void BtClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.ListCount == 0) return;
+        var german  = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        int visible = _vm.FilteredEntries.Count, hidden = _vm.ListCount - visible;
+        string entries = visible.ToString("N0", german) + (visible == 1 ? " Eintrag" : " Einträge");
+        if (hidden > 0) entries += $" und {hidden.ToString("N0", german)} ausgeblendete";
+        var answer = MessageBox.Show(this,
+            $"{entries} aus der Liste entfernen?\n\nIn der Protokolldatei bleibt alles gespeichert.",
+            "Liste leeren", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (answer == MessageBoxResult.OK) _vm.ClearList();
+    }
+
+    private void BtExtras_Click(object sender, RoutedEventArgs e)
+    {
+        extrasMenu.PlacementTarget = btExtras;
+        extrasMenu.IsOpen = true;
     }
 
     // ── Context menu handlers ─────────────────────────────────────────────────

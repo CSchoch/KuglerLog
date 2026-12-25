@@ -31,6 +31,9 @@ public sealed class LogEntry
     public int TelegramType { get; init; }
     public EntryType EntryType { get; init; }
 
+    public bool IsError => EntryType.HasFlag(EntryType.Error);
+    public bool HasData => Data != "";
+
     // Pre-formatted display strings (set at construction, never recomputed per render)
     public string AddedFormatted { get; init; } = "";
     public string DeviceTimeFormatted { get; init; } = "";
