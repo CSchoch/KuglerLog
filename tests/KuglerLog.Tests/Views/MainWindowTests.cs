@@ -192,7 +192,8 @@ public sealed class MainWindowTests : IDisposable
     public Task Line_counts_again_after_a_filter() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
-        window.lvLog.SelectedIndex = 199;
+        Scroller(window).ScrollToVerticalOffset(10); // so far up that the filter doesn't move the list to its end
+        await Ui.Idle();
         await Task.Delay(20); // the new entries get a later time
         await AddMessages(vm, 2, "neu");
         await AddMessages(vm, 100, "anders");
