@@ -12,21 +12,45 @@ public interface ITraceRows
 
     /// <summary>Hands over some rows. Called from several threads at once.</summary>
     void ReadValues(int from, int to, TracePart part);
+
+    /// <summary>Reads samples of one signal into the array. Called from several threads at once.</summary>
+    void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values);
 }
 
-/// <summary>Entries of the list in the main window.</summary>
-public sealed class ListRows(IReadOnlyList<LogEntry> entries) : ITraceRows
+/// <summary>Entries of the list in the main window, and samples that arrived at the same time.</summary>
+public sealed class ListRows(IReadOnlyList<LogEntry> entries, IReadOnlyList<TraceSamples>? samples = null) : ITraceRows
 {
-    public int Count => entries.Count;
+    /// <summary>The samples follow the entries.</summary>
+    public int Count => entries.Count + (samples?.Count ?? 0);
     public IReadOnlyList<string> Sources { get; } = [""];
 
     public void ReadValues(int from, int to, TracePart part)
     {
         for (int row = from; row < to; row++)
         {
+            if (row >= entries.Count)
+            {
+                var group = samples![row - entries.Count];
+                part.AddRow(0, group.First, group.First, "", EntryType.Binary);
+                part.AddSamples(new SampleGroup(row, group.First, group.Recording, group.Number, group.PeriodMs, group.Signals, group.Count));
+                continue;
+            }
             var entry = entries[row];
             part.AddRow(0, entry.Added, entry.DeviceTime, entry.RawBytes is null ? entry.Text : "", entry.EntryType);
             foreach (var line in entry.Data.AsSpan().EnumerateLines()) part.AddField(line);
+        }
+    }
+
+    public void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values)
+    {
+        foreach (var place in places)
+        {
+            var group = samples![place.Row - entries.Count];
+            for (int i = 0; i < place.Count; i++)
+            {
+                float value = group.Values[i * group.Signals.Count + place.Column];
+                values[place.Start + i] = float.IsFinite(value) ? value : float.NaN;
+            }
         }
     }
 }
@@ -48,6 +72,10 @@ public sealed class TracePart(int firstRow)
     internal readonly List<Row> Rows = [];
     internal readonly List<Dictionary<string, Values>> Signals = [];
     internal readonly List<Values> InOrder = [];
+    internal readonly List<(int Source, SampleGroup Group)> Samples = [];
+
+    /// <summary>Adds a group of samples to the row added last.</summary>
+    public void AddSamples(SampleGroup group) => Samples.Add((Rows[^1].Source, group));
 
     public void AddRow(int source, DateTime added, DateTime device, ReadOnlySpan<char> text, EntryType type)
     {
@@ -80,20 +108,29 @@ public sealed class TracePart(int firstRow)
     }
 }
 
-/// <summary>One named value with everything that was received for it.</summary>
-public sealed class TraceSignal(string name, string source, int sourceNumber)
+/// <summary>One named value with everything that was received for it, or a signal that was sampled.</summary>
+public sealed class TraceSignal(string name, string source, int sourceNumber, bool isSampled = false)
 {
     public string Name => name;
+    public string Unit { get; internal set; } = "";
+
+    /// <summary>True if the controller has sampled it in a fixed cycle.</summary>
+    public bool IsSampled => isSampled;
+
+    /// <summary>The same for the same signal after new entries have been read.</summary>
+    public (string, string, bool) Key => (source, name, isSampled);
 
     /// <summary>Path of the log without the ending, only if several logs are open.</summary>
     public string Source => source;
-    public string Label => source == "" ? name : $"{name} ({System.IO.Path.GetFileName(source)})";
+    public string Label => name + (Unit == "" ? "" : $" [{Unit}]") + (source == "" ? "" : $" ({System.IO.Path.GetFileName(source)})");
     public bool IsBit { get; internal set; } = true;
-    public int Count => Rows.Count;
+    public int Count => Rows.Count + SampleCount;
 
     internal int SourceNumber => sourceNumber;
     internal readonly List<int> Rows = [];
     internal readonly List<double> Numbers = [];
+    internal readonly List<(SampleGroup Group, int Column)> Samples = [];
+    internal int SampleCount;
 }
 
 /// <summary>
@@ -102,6 +139,7 @@ public sealed class TraceSignal(string name, string source, int sourceNumber)
 /// </summary>
 public sealed class TraceData
 {
+    private readonly ITraceRows _rows;
     private readonly long[] _times;                                   // of each row, 0 = not a message
     private readonly List<(int Row, long Time)>[] _breaks;            // of each source
     private readonly long[] _messageTimes, _errorTimes;               // in order
@@ -111,7 +149,7 @@ public sealed class TraceData
 
     public IReadOnlyList<TraceSignal> Signals { get; }
 
-    /// <summary>Time of the first and the last message.</summary>
+    /// <summary>Time of the first and the last message or sample.</summary>
     public long Start { get; }
     public long End { get; }
 
@@ -129,20 +167,31 @@ public sealed class TraceData
 
     private TraceData(ITraceRows rows, TracePart[] parts)
     {
+        _rows = rows;
         int sources = rows.Sources.Count;
-        var signals = new Dictionary<(int, string), TraceSignal>();
+        var signals = new Dictionary<(int, string, bool), TraceSignal>();
         var ordered = new List<TraceSignal>();
         foreach (var values in parts.SelectMany(p => p.InOrder))
         {
-            if (!signals.TryGetValue((values.Source, values.Name), out var signal))
-            {
-                signal = new TraceSignal(values.Name, sources > 1 ? rows.Sources[values.Source] : "", values.Source);
-                signals.Add((values.Source, values.Name), signal);
-                ordered.Add(signal);
-            }
+            var signal = Find(values.Source, values.Name, isSampled: false);
             signal.Rows.AddRange(values.Rows);
             signal.Numbers.AddRange(values.Numbers);
             signal.IsBit &= values.IsBit;
+        }
+        long firstSample = long.MaxValue, lastSample = 0;
+        foreach (var (source, group) in parts.SelectMany(p => p.Samples))
+        {
+            firstSample = Math.Min(firstSample, group.First.Ticks);
+            lastSample  = Math.Max(lastSample, group.First.Ticks + (long)(group.Count * group.PeriodMs * TimeSpan.TicksPerMillisecond));
+            for (int column = 0; column < group.Signals.Count; column++)
+            {
+                var info = group.Signals[column];
+                var signal = Find(source, info.Name, isSampled: true);
+                signal.Samples.Add((group, column));
+                signal.SampleCount += group.Count;
+                signal.IsBit &= info.IsBit;
+                if (info.Unit != "") signal.Unit = info.Unit;
+            }
         }
         Signals = ordered;
 
@@ -170,8 +219,19 @@ public sealed class TraceData
         }
         (_messageTimes, _messageRows) = InOrder(messages);
         (_errorTimes, _errorRows)     = InOrder(errors);
-        Start = _messageTimes.Length > 0 ? _messageTimes[0] : 0;
-        End   = _messageTimes.Length > 0 ? _messageTimes[^1] : 0;
+        bool hasMessages = _messageTimes.Length > 0;
+        if (!hasMessages && lastSample == 0) return;
+        Start = Math.Min(hasMessages ? _messageTimes[0] : long.MaxValue, firstSample);
+        End   = Math.Max(hasMessages ? _messageTimes[^1] : 0, lastSample);
+
+        TraceSignal Find(int source, string name, bool isSampled)
+        {
+            if (signals.TryGetValue((source, name, isSampled), out var signal)) return signal;
+            signal = new TraceSignal(name, sources > 1 ? rows.Sources[source] : "", source, isSampled);
+            signals.Add((source, name, isSampled), signal);
+            ordered.Add(signal);
+            return signal;
+        }
     }
 
     private (long[] Times, int[] Rows) InOrder(List<int> rows)
@@ -194,7 +254,7 @@ public sealed class TraceData
     public (long Time, int Row)? NextMessage(long from, long to, bool onlyErrors)
     {
         var (times, rows) = onlyErrors ? (_errorTimes, _errorRows) : (_messageTimes, _messageRows);
-        int index = TraceCurve.FirstAtOrAfter(times, from);
+        int index = PointCurve.FirstAtOrAfter(times, from);
         return index < times.Length && times[index] <= to ? (times[index], rows[index]) : null;
     }
 
@@ -204,81 +264,30 @@ public sealed class TraceData
 
     private static int? Nearest(long[] times, int[] rows, long time, long distance)
     {
-        int next = TraceCurve.FirstAtOrAfter(times, time);
+        int next = PointCurve.FirstAtOrAfter(times, time);
         int best = next < times.Length && (next == 0 || times[next] - time <= time - times[next - 1]) ? next : next - 1;
         return best >= 0 && Math.Abs(times[best] - time) <= distance ? rows[best] : null;
     }
 
-    public TraceCurve Curve(TraceSignal signal) => new(signal, _times, _breaks[signal.SourceNumber], End);
-}
-
-/// <summary>Points of one signal in the order of their time, ready for drawing.</summary>
-public sealed class TraceCurve
-{
-    public TraceSignal Signal { get; }
-    public long[] Times { get; }
-    public double[] Values { get; }
-
-    /// <summary>
-    /// How long each value holds: until the next one, or until the connection was lost.
-    /// </summary>
-    public long[] Until { get; }
-
-    internal TraceCurve(TraceSignal signal, long[] rowTimes, List<(int Row, long Time)> breaks, long end)
+    /// <summary>Points of a signal. Samples may have to be read from the file first, so for them use CurveAsync.</summary>
+    public TraceCurve Curve(TraceSignal signal, CancellationToken token = default)
     {
-        Signal = signal;
-        Values = signal.Numbers.ToArray();
-        Times  = signal.Rows.ConvertAll(row => rowTimes[row]).ToArray();
-        Until  = new long[Times.Length];
+        if (!signal.IsSampled) return new PointCurve(signal, _times, _breaks[signal.SourceNumber], End);
 
-        int next = 0;
-        for (int i = 0; i < Times.Length; i++)
+        var places = new SamplePlace[signal.Samples.Count];
+        int start = 0;
+        for (int i = 0; i < places.Length; i++)
         {
-            bool isLast = i + 1 == Times.Length;
-            while (next < breaks.Count && breaks[next].Row < signal.Rows[i]) next++;
-            bool isLost = next < breaks.Count && (isLast || breaks[next].Row < signal.Rows[i + 1]);
-            Until[i] = isLost ? breaks[next].Time : isLast ? end : Times[i + 1];
+            var (group, column) = signal.Samples[i];
+            places[i] = new SamplePlace(group.Row, column, start, group.Count);
+            start += group.Count;
         }
-
-        // The clock of the controller may have been set back
-        bool inOrder = true;
-        for (int i = 1; i < Times.Length && inOrder; i++) inOrder = Times[i] >= Times[i - 1];
-        if (!inOrder)
-        {
-            var order = Enumerable.Range(0, Times.Length).OrderBy(i => Times[i]).ToArray(); // keeps equal times in order
-            Values = Array.ConvertAll(order, i => Values[i]);
-            Until  = Array.ConvertAll(order, i => Until[i]);
-            Times  = Array.ConvertAll(order, i => Times[i]);
-        }
-        for (int i = 0; i < Times.Length; i++)
-        {
-            long limit = i + 1 < Times.Length ? Times[i + 1] : Math.Max(end, Times[i]);
-            Until[i] = Math.Clamp(Until[i], Times[i], limit);
-        }
+        var values = new float[start];
+        const int together = 500;
+        Parallel.For(0, (places.Length + together - 1) / together, new ParallelOptions { CancellationToken = token }, part =>
+            _rows.ReadSamples(places.AsSpan(part * together, Math.Min(together, places.Length - part * together)), values));
+        return new SampleCurve(signal, values);
     }
 
-    /// <summary>True if the line goes on to the next point.</summary>
-    public bool IsJoined(int index) => index + 1 < Times.Length && Until[index] == Times[index + 1];
-
-    /// <summary>Last point at or before a time; -1 if there is none.</summary>
-    public int IndexAt(long time) => time == long.MaxValue ? Times.Length - 1 : FirstAtOrAfter(Times, time + 1) - 1;
-
-    /// <summary>Value at a time, or null if none was known then.</summary>
-    public double? ValueAt(long time)
-    {
-        int index = IndexAt(time);
-        return index >= 0 && time <= Until[index] ? Values[index] : null;
-    }
-
-    internal static int FirstAtOrAfter(long[] times, long time)
-    {
-        int low = 0, high = times.Length;
-        while (low < high)
-        {
-            int middle = (low + high) >>> 1;
-            if (times[middle] < time) low = middle + 1;
-            else high = middle;
-        }
-        return low;
-    }
+    public Task<TraceCurve> CurveAsync(TraceSignal signal, CancellationToken token) => Task.Run(() => Curve(signal, token), token);
 }

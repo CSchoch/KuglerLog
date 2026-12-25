@@ -92,6 +92,17 @@ public sealed class SavedLogWindowTests : IDisposable
     });
 
     [Fact]
+    public Task Groups_of_samples_are_hidden_at_first() => Test([_folder.File("Log.txt",
+        "24.12.2026 10:00:00:000;;Meldung\r\n24.12.2026 10:00:01:000;24.12.2026 10:00:01:000;Achse\r\n"
+        + "    # Art: Steuerung, Binär\r\n    # Trace 1 ab Wert 0 alle 10 ms: x\r\n    # 1\r\n")], async (window, vm) =>
+    {
+        Assert.Equal(Visibility.Visible, window.cbBinary.Visibility);
+        Assert.Single(window.lvLog.Items);
+        vm.FilterBinary = true;
+        await Wait.Until(() => window.lvLog.Items.Count == 2, "groups");
+    });
+
+    [Fact]
     public Task Data_window_follows_the_selection() => Test([Write("Log.txt", 20)], async (window, _) =>
     {
         Ui.DoubleClick(window.lvLog); // nothing selected

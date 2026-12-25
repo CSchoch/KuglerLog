@@ -18,7 +18,7 @@ public sealed class TraceExportServiceTests
                                    TestContext.Current.CancellationToken);
         using var folder = new TempFolder();
         string path = folder.File("Kurven.csv");
-        TraceExportService.WriteTable(path, data.Signals.Select(data.Curve).ToList(), start.AddSeconds(1).Ticks, start.AddSeconds(2).Ticks);
+        TraceExportService.WriteTable(path, data.Signals.Select(s => data.Curve(s)).ToList(), start.AddSeconds(1).Ticks, start.AddSeconds(2).Ticks);
         Assert.Equal(["Zeit;x;\"b;\"\"y\"", "24.12.2026 10:00:01,000;1,5;1", "24.12.2026 10:00:02,000;;0"], File.ReadAllLines(path));
     }
 }

@@ -19,7 +19,7 @@ public sealed class TraceDataTests
         LogEntry.Create(Start.AddSeconds(second), DateTime.MinValue, text, "", 0, isError ? EntryType.App | EntryType.Error : EntryType.App, true);
 
     private static TraceData Build(params LogEntry[] entries) => TraceData.Build(new ListRows(entries), TestContext.Current.CancellationToken);
-    private static TraceCurve Curve(TraceData data, string name) => data.Curve(data.Signals.First(s => s.Name == name));
+    private static PointCurve Curve(TraceData data, string name) => (PointCurve)data.Curve(data.Signals.First(s => s.Name == name));
 
     [Fact]
     public void Values_become_signals_in_the_order_of_the_message()
@@ -124,8 +124,8 @@ public sealed class TraceDataTests
         using var log = await SavedLog.OpenAsync([a, b], TestContext.Current.CancellationToken);
         var data = TraceData.Build(log, TestContext.Current.CancellationToken);
         Assert.Equal(["x (A)", "x (B)"], data.Signals.Select(s => s.Label).Order());
-        var curveA = data.Curve(data.Signals.First(s => s.Label == "x (A)"));
-        var curveB = data.Curve(data.Signals.First(s => s.Label == "x (B)"));
+        var curveA = (PointCurve)data.Curve(data.Signals.First(s => s.Label == "x (A)"), TestContext.Current.CancellationToken);
+        var curveB = (PointCurve)data.Curve(data.Signals.First(s => s.Label == "x (B)"), TestContext.Current.CancellationToken);
         Assert.Equal([1, 2], curveA.Values);
         Assert.False(curveA.IsJoined(0));
         Assert.True(curveB.IsJoined(0)); // the other machine stayed connected
