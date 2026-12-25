@@ -206,10 +206,12 @@ public sealed class TcpDebugConnectionTests : IDisposable
     {
         _plc.Dispose();
         await _connection.ConnectAsync(SimulatedPlc.Ip, _plc.Port);
-        await Wait.Until(() => { lock (_status) return _status.Any(s => s.IsRepeat); }, "second attempt");
+        await Wait.Until(() => { lock (_status) return _status.Count >= 2; }, "second attempt");
         Assert.False(_connection.IsConnected);
         Assert.False(_status[0].IsRepeat);
-        // Windows needs about two seconds to refuse, so it can also be the time limit of the program
+        // Windows needs about two seconds to refuse, so it can also be the time limit of the program.
+        // The two can alternate, and only the same error again is a repeat.
+        Assert.Equal(_status[1].Text == _status[0].Text, _status[1].IsRepeat);
         Assert.All(Errors, e => Assert.Matches("^Verbindungsfehler: (Verbindung abgelehnt|Keine Antwort von .*) – neuer Versuch…$", e));
 
         using var plc = new SimulatedPlc(_plc.Port);

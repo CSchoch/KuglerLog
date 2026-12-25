@@ -1,0 +1,89 @@
+<Window x:Class="KuglerLog.Views.SavedLogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Title}"
+        Width="1000" Height="600" MinWidth="560" MinHeight="320"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+            <StackPanel Orientation="Horizontal" Margin="6">
+                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
+                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
+                <ComboBox x:Name="cbSearchScope"
+                          SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
+                          AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
+                    <ComboBoxItem Content="Alle"/>
+                    <ComboBoxItem Content="Hinzugefügt"/>
+                    <ComboBoxItem Content="Zeit"/>
+                    <ComboBoxItem Content="Text"/>
+                    <ComboBoxItem Content="Typ"/>
+                </ComboBox>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="6">
+                <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" VerticalAlignment="Center" Margin="0,0,12,0"
+                          Visibility="{Binding HasBinary, Converter={StaticResource BoolToVisConverter}}"
+                          ToolTip="Auch die Abtastwerte der Kurven als Einträge zeigen"/>
+                <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Button x:Name="btTrace" Content="_Kurven…" Style="{StaticResource BarButton}" Click="BtTrace_Click"
+                        IsEnabled="{Binding IsOpen}" ToolTip="Werte aus den Daten als Kurven anzeigen"/>
+            </StackPanel>
+        </WrapPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="8,4">
+            <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ErrorText}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <TextBlock x:Name="tbStatus" Text="{Binding StatusText}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+
+        <ListView x:Name="lvLog"
+                  ItemsSource="{Binding Rows}"
+                  ItemContainerStyle="{StaticResource LogRow}"
+                  AutomationProperties.Name="Protokoll"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  ScrollViewer.IsDeferredScrollingEnabled="True"
+                  SelectionMode="Single"
+                  IsTextSearchEnabled="False"
+                  PreviewKeyDown="LvLog_PreviewKeyDown"
+                  SelectionChanged="LvLog_SelectionChanged"
+                  SizeChanged="LvLog_SizeChanged"
+                  MouseDoubleClick="LvLog_MouseDoubleClick">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding AddedFormatted}" Width="160"/>
+                    <GridViewColumn Header="Zeit" DisplayMemberBinding="{Binding DeviceTimeFormatted}" Width="160"/>
+                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <GridViewColumn x:Name="colText" Header="Text" DisplayMemberBinding="{Binding Text}" Width="280"/>
+                    <GridViewColumn Header="Daten" Width="76">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource DataLink}" Click="BtData_Click"
+                                        Visibility="{Binding HasData, Converter={StaticResource BoolToVisConverter}}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="Typ" DisplayMemberBinding="{Binding EntryTypeLabel}" Width="110"/>
+                    <!-- Only if several files are open -->
+                    <GridViewColumn x:Name="colFile" Header="Datei" DisplayMemberBinding="{Binding File}" Width="140"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

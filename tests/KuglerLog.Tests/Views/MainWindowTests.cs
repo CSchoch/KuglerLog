@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using KuglerLog.Models;
+using KuglerLog.Services;
 using KuglerLog.Tests.Support;
 using KuglerLog.ViewModels;
 using KuglerLog.Views;
@@ -62,29 +63,62 @@ public sealed class MainWindowTests : IDisposable
         Assert.Equal(10, Scroller(window).VerticalOffset);
         Assert.True(vm.IsListInUse());
 
-        Scroller(window).ScrollToEnd();
+        Scroller(window).ScrollToEnd(); // only the button starts it again
         await Ui.Idle();
         await AddMessages(vm, 5);
-        Assert.True(IsAtEnd(window));
+        Assert.False(IsAtEnd(window));
 
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.True(IsAtEnd(window));
+        Assert.False(vm.IsListInUse());
         window.Height += 100;
         await Ui.Idle();
         Assert.True(IsAtEnd(window));
     });
 
     [Fact]
-    public Task List_stays_where_it_is_while_it_has_the_focus() => Test(async (window, vm) =>
+    public Task Clicked_entry_stops_the_list_until_the_button_is_clicked() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
-        Ui.MouseDown(window.lvLog);
-        window.lvLog.SelectedIndex = 199;
-        ((ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(199)).Focus();
-        Assert.True(window.lvLog.IsKeyboardFocusWithin);
+        window.lvLog.Focus(); // the focus alone doesn't stop it
+        await AddMessages(vm, 1);
+        Assert.True(IsAtEnd(window));
+
+        window.lvLog.SelectedIndex = 200;
         await AddMessages(vm, 50);
         Assert.False(IsAtEnd(window));
-
         window.tbSearch.Focus();
         await AddMessages(vm, 1);
+        Assert.False(IsAtEnd(window));
+
+        Ui.Click(window.btNewest);
+        await Ui.Idle();
+        Assert.True(IsAtEnd(window));
+
+        // A click on the same entry again stops it too, also on a marked search text in it
+        window.lvLog.ScrollIntoView(vm.FilteredEntries[^1]);
+        vm.HighlightText = "Nr.";
+        await Ui.Idle();
+        var text = Ui.Find<TextBlock>(window.lvLog, t => t.Inlines.Count > 1);
+        text.Inlines.FirstInline.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Assert.True(vm.IsListInUse());
+    });
+
+    [Fact]
+    public Task Date_and_filter_dont_stop_the_list() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        vm.ShowDate = true;
+        await Wait.Until(() => vm.FilteredEntries[0].AddedFormatted.Length == 23, "date");
+        await Ui.Idle();
+        vm.SearchText = "Nr. 1";
+        await Wait.Until(() => vm.FilteredEntries.Count == 111, "search");
+        await Ui.Idle();
+        vm.ClearSearch();
+        await Wait.Until(() => vm.FilteredEntries.Count == 200, "all entries");
+        await AddMessages(vm, 1);
+        Assert.False(vm.IsListInUse());
         Assert.True(IsAtEnd(window));
     });
 
@@ -97,9 +131,6 @@ public sealed class MainWindowTests : IDisposable
         menu.PlacementTarget = window.lvLog;
         menu.IsOpen = true;
         await Wait.Until(() => menu.IsKeyboardFocusWithin, "focus in the menu");
-        await AddMessages(vm, 20);
-        Assert.False(IsAtEnd(window)); // the menu belongs to the list
-
         menu.IsOpen = false;
         await Wait.Until(() => window.lvLog.IsKeyboardFocusWithin, "focus in the list");
 
@@ -108,21 +139,6 @@ public sealed class MainWindowTests : IDisposable
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
         await Ui.Idle();
         Assert.True(window.tbSearch.IsKeyboardFocused);
-    });
-
-    [Fact]
-    public Task Menu_that_loses_the_focus_to_another_control_releases_the_list() => Test(async (window, vm) =>
-    {
-        await AddMessages(vm, 200);
-        window.lvLog.Focus();
-        var menu = window.lvLog.ContextMenu!;
-        menu.IsOpen = true;
-        await Wait.Until(() => menu.IsKeyboardFocusWithin, "focus in the menu");
-        menu.IsOpen = false;
-        window.tbSearch.Focus();
-        await Ui.Idle();
-        await AddMessages(vm, 1);
-        Assert.True(IsAtEnd(window));
     });
 
     [Fact]
@@ -141,6 +157,130 @@ public sealed class MainWindowTests : IDisposable
         await Wait.Until(() => window.lvLog.IsKeyboardFocusWithin, "focus in the list");
         other.Close();
     });
+
+    // ── Line that tells whether the list follows ──────────────────────────────
+
+    [Fact]
+    public Task Line_counts_new_entries_while_the_list_is_stopped() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        Assert.Equal("Anzeige folgt den neuesten Einträgen.", window.tbFollow.Text);
+        Assert.False(window.btNewest.IsVisible);
+
+        Scroller(window).ScrollToVerticalOffset(10);
+        await Ui.Idle();
+        Assert.Equal("Anzeige angehalten. Das Protokoll läuft weiter.", window.tbFollow.Text);
+        Assert.True(window.btNewest.IsVisible);
+        await AddMessages(vm, 1, "neu");
+        Assert.Equal("Anzeige angehalten, 1 neuer Eintrag. Das Protokoll läuft weiter.", window.tbFollow.Text);
+        await AddMessages(vm, 3, "neu");
+        Assert.StartsWith("Anzeige angehalten, 4 neue Einträge.", window.tbFollow.Text);
+        Assert.Equal(10, Scroller(window).VerticalOffset);
+
+        Scroller(window).ScrollToEnd(); // now they are visible, but the list stays stopped
+        await Ui.Idle();
+        Assert.Equal("Anzeige angehalten. Das Protokoll läuft weiter.", window.tbFollow.Text);
+
+        Ui.Click(window.btNewest);
+        await AddMessages(vm, 1);
+        Assert.True(IsAtEnd(window));
+        Assert.Equal("Anzeige folgt den neuesten Einträgen.", window.tbFollow.Text);
+        Assert.False(window.btNewest.IsVisible);
+    });
+
+    [Fact]
+    public Task Line_counts_again_after_a_filter() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        Scroller(window).ScrollToVerticalOffset(10); // so far up that the filter doesn't move the list to its end
+        await Ui.Idle();
+        await Task.Delay(20); // the new entries get a later time
+        await AddMessages(vm, 2, "neu");
+        await AddMessages(vm, 100, "anders");
+        Assert.Contains("102 neue", window.tbFollow.Text);
+        vm.SearchText = "anders";
+        await Wait.Until(() => window.tbFollow.Text.Contains("100 neue"), "smaller number");
+
+        // While all entries fit into the window, nothing is missed
+        vm.SearchText = "neu";
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "search");
+        await AddMessages(vm, 1, "neu");
+        Assert.StartsWith("Anzeige angehalten.", window.tbFollow.Text);
+    });
+
+    // ── Shortcuts ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Ctrl_f_goes_to_the_search_and_escape_empties_it() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 3);
+        window.tbSearch.Text = "Nr. 2";
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "search");
+        window.lvLog.Focus();
+        Assert.False(Ui.Press(window.lvLog, Key.F));
+        Ui.WithCtrl(() => Assert.True(Ui.Press(window.lvLog, Key.F)));
+        Assert.True(window.tbSearch.IsKeyboardFocused);
+        Assert.Equal("Nr. 2", window.tbSearch.SelectedText);
+
+        Assert.True(Ui.Press(window.tbSearch, Key.Escape));
+        Assert.Equal("", window.tbSearch.Text);
+        await Wait.Until(() => vm.FilteredEntries.Count == 3, "all entries");
+        Assert.False(Ui.Press(window.tbSearch, Key.Escape));
+    });
+
+    [Fact]
+    public Task Ctrl_c_copies_the_selected_rows() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("a", false);
+        vm.AddMessage("b\tb", true, "x: 1\r\ny: 2\r\n");
+        vm.AddMessage("c", false);
+        await Ui.Idle();
+        var list = window.lvLog;
+        Clipboard.SetText("vorher");
+        Ui.WithCtrl(() => Assert.True(Ui.Press(list, Key.C))); // nothing selected
+        Assert.Equal("vorher", Clipboard.GetText());
+
+        list.SelectedItems.Add(vm.FilteredEntries[1]); // the order of the clicks doesn't matter
+        list.SelectedItems.Add(vm.FilteredEntries[0]);
+        Ui.WithCtrl(() => Ui.Press(list, Key.C));
+        string[] added = vm.FilteredEntries.Select(e => e.AddedFormatted).ToArray();
+        Assert.Equal($"{added[0]}\t\ta\t\tProgramm\r\n{added[1]}\t\tb b\tx: 1; y: 2\t{vm.FilteredEntries[1].EntryTypeLabel}",
+                     Clipboard.GetText());
+        Assert.Equal("2 Zeilen kopiert", vm.StatusText);
+
+        var columns = ((GridView)list.View).Columns;
+        while (columns.Count > 1) columns.RemoveAt(columns[0] == window.colText ? 1 : 0);
+        list.SelectedIndex = 2;
+        Ui.WithCtrl(() => Ui.Press(list, Key.C));
+        Assert.Equal("c", Clipboard.GetText()); // only visible columns
+        Assert.Equal("1 Zeile kopiert", vm.StatusText);
+    });
+
+    [Fact]
+    public Task Copying_says_if_another_program_uses_the_clipboard() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 1);
+        window.lvLog.SelectedIndex = 0;
+        using var opened = new ManualResetEventSlim();
+        using var done   = new ManualResetEventSlim();
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        var other = new Thread(() =>
+        {
+            Assert.True(OpenClipboard(handle));
+            opened.Set();
+            done.Wait();
+            CloseClipboard();
+        });
+        other.Start();
+        opened.Wait();
+        try { Ui.WithCtrl(() => Ui.Press(window.lvLog, Key.C)); }
+        finally { done.Set(); }
+        other.Join();
+        Assert.StartsWith("Kopieren nicht möglich", vm.StatusText);
+    });
+
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
 
     // ── Typing in the list ────────────────────────────────────────────────────
 
@@ -329,6 +469,31 @@ public sealed class MainWindowTests : IDisposable
     });
 
     [Fact]
+    public Task Checkboxes_and_the_reset_button_change_the_filter() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("abc abc x", false);
+        await Ui.Idle();
+        CheckBox Box(string name) => Ui.Find<CheckBox>(window, b => b.Content as string == name);
+        Assert.False(window.filterBar.IsVisible);
+        Assert.True(Box("Steuerung").IsChecked);
+        Assert.False(Box("Binär").IsChecked);
+
+        Box("Programm").IsChecked = false;
+        await Wait.Until(() => window.tbNoMatch.IsVisible, "hint in the empty list");
+        Assert.True(window.filterBar.IsVisible);
+        Ui.Find<Button>(window.filterBar).Command.Execute(null);
+        await Wait.Until(() => !window.filterBar.IsVisible, "all entries");
+        Assert.True(Box("Programm").IsChecked);
+        Assert.False(window.tbNoMatch.IsVisible);
+
+        window.tbSearch.Text = "ABC";
+        await Wait.Until(() => vm.HighlightText != "", "search");
+        await Ui.Idle();
+        var text = Ui.Find<TextBlock>(window.lvLog, t => t.Inlines.Count > 1);
+        Assert.Equal(["abc", " ", "abc", " x"], text.Inlines.Cast<System.Windows.Documents.Run>().Select(r => r.Text));
+    });
+
+    [Fact]
     public Task Wrong_address_disables_the_connect_button() => Test(async (window, _) =>
     {
         var connect = Ui.Find<Button>(window, b => b.Content as string == "Verbinden");
@@ -419,11 +584,16 @@ public sealed class MainWindowTests : IDisposable
     [Fact]
     public Task Log_file_can_be_chosen() => Test(async (window, vm) =>
     {
-        var button = Ui.Find<Button>(window, b => b.ToolTip as string == "Protokolldatei auswählen");
-        await SystemDialog.ChooseFile(() => Ui.Click(button), null);
+        await SystemDialog.ChooseFile(() => Ui.Click(window.miLogFile), null);
         Assert.Equal(_log, vm.LogFilePath);
-        await SystemDialog.ChooseFile(() => Ui.Click(button), _folder.File("Neu.txt"));
+        await SystemDialog.ChooseFile(() => Ui.Click(window.miLogFile), _folder.File("Neu.txt"));
         Assert.Equal(_folder.File("Neu.txt"), vm.LogFilePath);
+
+        // The menu shows where the entries are saved
+        Ui.Click(window.btExtras);
+        await Ui.Idle();
+        Ui.Find<TextBlock>(window.miLogFile, t => t.Text == _folder.File("Neu.txt"));
+        window.extrasMenu.IsOpen = false;
     });
 
     [Fact]
@@ -449,6 +619,76 @@ public sealed class MainWindowTests : IDisposable
         Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Decoder…"));
         Assert.Empty(window.OwnedWindows);
         return editor.Task.Unwrap();
+    });
+
+    // ── Curves and saved logs ─────────────────────────────────────────────────
+
+    private static readonly DateTime Start = new(2026, 12, 24, 10, 0, 0);
+
+    private static LogEntry Entry(int second) => LogEntry.Create(Start.AddSeconds(second), Start.AddSeconds(second),
+        $"Nr. {second}", $"r_X: {second}\r\n", 3, EntryType.Controller, true);
+
+    [Fact]
+    public Task Curves_and_list_show_the_same_entry() => Test(async (window, vm) =>
+    {
+        for (int i = 0; i < 10; i++) vm.AddEntry(Entry(i));
+        await Wait.Until(() => vm.FilteredEntries.Count == 10, "entries");
+        Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Kurven…"));
+        var trace = window.OwnedWindows.OfType<TraceWindow>().Single();
+        await trace.FirstRead;
+        await Ui.Idle();
+        window.lvLog.SelectedIndex = 3;
+        Assert.Equal(Start.AddSeconds(3).Ticks, trace.view.Cursor1);
+
+        async Task ClickMessage(int second)
+        {
+            await Ui.Idle(); // the marks move when curves are added
+            var at = new Point(trace.view.PositionOf(Start.AddSeconds(second).Ticks), trace.view.MessageTrack.Top + 5);
+            trace.view.BeginDrag(at);
+            trace.view.EndDrag(at, second: false);
+        }
+        await ClickMessage(7);
+        Assert.Equal(7, window.lvLog.SelectedIndex);
+        vm.SearchText = "Nr. 1";
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "search");
+        await ClickMessage(5);
+        Assert.StartsWith("Der Eintrag ist in der Liste nicht sichtbar", vm.StatusText);
+        vm.SearchText = "";
+        await Wait.Until(() => vm.FilteredEntries.Count == 10, "search");
+
+        trace.btSignals.IsChecked = false;
+        Ui.Click(trace.btBookmark);
+        Ui.Click(trace.btSaveBookmark);
+        Assert.True(Assert.Single(vm.Bookmarks.All).IsFor(vm.FilteredEntries[5]));
+
+        // New values arrive while the window is open
+        long end = trace.view.To;
+        vm.AddEntry(Entry(60));
+        await Wait.Until(() => trace.view.To > end, "new value");
+
+        window.lvLog.SelectedIndex = 2;
+        Ui.DoubleClick(window.lvLog);
+        var data = window.OwnedWindows.OfType<DataDisplayWindow>().Single();
+        data.OpenMenu(1);
+        Ui.Click(data.miCurve);
+        Assert.Single(trace.lbValues.Items);
+        trace.Close();
+        data.Close();
+    });
+
+    [Fact]
+    public Task Saved_logs_are_opened_from_the_menu() => Test(async (window, vm) =>
+    {
+        new CsvExportService { LogFilePath = _log }.Write([Entry(1), Entry(2)]);
+        Ui.Click(window.btExtras);
+        var item = Ui.Item(window.extrasMenu.Items, "Protokolle öffnen…");
+        window.extrasMenu.IsOpen = false;
+        await SystemDialog.ChooseFile(() => Ui.Click(item), null);
+        await SystemDialog.ChooseFile(() => Ui.Click(item), _log);
+        var saved = Ui.App.Windows.OfType<SavedLogWindow>().Single();
+        await saved.Opened;
+        Assert.Equal(2, saved.lvLog.Items.Count);
+        saved.Close();
     });
 
     // ── USB and closing ───────────────────────────────────────────────────────

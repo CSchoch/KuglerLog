@@ -42,14 +42,19 @@ public static class EntryJump
 public sealed record EntryFilter(
     bool Controller, bool Binary, bool App, bool Error, string Search, SearchScope Scope)
 {
-    /// <summary>An entry is hidden if any of its types is switched off.</summary>
+    /// <summary>
+    /// An entry is hidden if any of its types is switched off. Errors depend only on their own
+    /// switch, so that hiding the messages of the program doesn't hide connection errors.
+    /// </summary>
+    public bool MatchesType(EntryType type) => type.HasFlag(EntryType.Error)
+        ? Error
+        : (Controller || !type.HasFlag(EntryType.Controller))
+          && (Binary  || !type.HasFlag(EntryType.Binary))
+          && (App     || !type.HasFlag(EntryType.App));
+
     public bool Matches(LogEntry e)
     {
-        if (e.EntryType.HasFlag(EntryType.Controller) && !Controller) return false;
-        if (e.EntryType.HasFlag(EntryType.Binary)     && !Binary)     return false;
-        if (e.EntryType.HasFlag(EntryType.App)        && !App)        return false;
-        if (e.EntryType.HasFlag(EntryType.Error)      && !Error)      return false;
-
+        if (!MatchesType(e.EntryType)) return false;
         if (string.IsNullOrEmpty(Search)) return true;
 
         // Times are searched with their full date, also while the list shows only the time

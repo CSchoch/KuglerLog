@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:KuglerLog.ViewModels"
         xmlns:local="clr-namespace:KuglerLog"
+        xmlns:helpers="clr-namespace:KuglerLog.Helpers"
         Title="Kugler Log"
         Width="900" Height="560" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -15,64 +16,16 @@
             <Setter Property="IsCheckable" Value="True"/>
         </Style>
 
-        <!-- Error colours; with high contrast the colours of the user are kept -->
-        <SolidColorBrush x:Key="ErrorBrush" Color="#B3261E"/>
-        <SolidColorBrush x:Key="ErrorBackground" Color="#FDE7E9"/>
-
-        <Style x:Key="InputBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Style x:Key="FilterCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Padding" Value="2"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
         </Style>
 
-        <Style x:Key="BarButton" TargetType="ButtonBase">
-            <Setter Property="Padding" Value="10,3"/>
-            <Setter Property="Margin" Value="6,2,0,2"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-
-        <!-- Looks like a link, so that rows with data are not higher than the others -->
-        <Style x:Key="DataLink" TargetType="Button">
-            <Setter Property="Content" Value="Anzeigen"/>
-            <Setter Property="Focusable" Value="False"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="HorizontalAlignment" Value="Left"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline" Background="Transparent"
-                                   Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"/>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- No BasedOn: the list picks the template for rows with columns itself -->
-        <Style x:Key="LogRow" TargetType="ListViewItem">
-            <!-- The left edge is there in every row, so error rows are not moved -->
-            <Setter Property="BorderThickness" Value="4,0,0,0"/>
-            <!-- The theme has a fixed dark blue, which is unreadable on a black background -->
-            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
-            <Setter Property="AutomationProperties.Name">
-                <Setter.Value>
-                    <MultiBinding StringFormat="{}{0}, {1}, {2}">
-                        <Binding Path="AddedFormatted"/>
-                        <Binding Path="Text"/>
-                        <Binding Path="EntryTypeLabel"/>
-                    </MultiBinding>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsError}" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
-                </DataTrigger>
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Binding="{Binding IsError}" Value="True"/>
-                        <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="False"/>
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="{StaticResource ErrorBackground}"/>
-                </MultiDataTrigger>
-            </Style.Triggers>
+        <Style x:Key="InfoBar" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+            <Setter Property="BorderThickness" Value="1"/>
         </Style>
     </Window.Resources>
 
@@ -81,7 +34,8 @@
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
             <RowDefinition Height="*"/>     <!-- log list -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
-            <RowDefinition Height="Auto"/>  <!-- bottom bar -->
+            <RowDefinition Height="Auto"/>  <!-- list follows or has stopped -->
+            <RowDefinition Height="Auto"/>  <!-- result of the last action -->
         </Grid.RowDefinitions>
 
         <!-- ── Top bar ─────────────────────────────────────────────────── -->
@@ -165,6 +119,21 @@
                                 <MenuItem Header="Datum anzeigen" IsCheckable="True"
                                           IsChecked="{Binding Data.ShowDate, Source={StaticResource Proxy}}"/>
                                 <Separator/>
+                                <MenuItem Header="Protokolle öffnen…" Click="MiOpenLogs_Click"/>
+                                <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
+                                <MenuItem x:Name="miLogFile" Header="Protokolldatei…" Click="MiLogFile_Click"
+                                          AutomationProperties.HelpText="{Binding Data.LogFilePath, Source={StaticResource Proxy}}">
+                                    <MenuItem.HeaderTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,3">
+                                                <TextBlock Text="{Binding}"/>
+                                                <TextBlock Text="{Binding Data.LogFilePath, Source={StaticResource Proxy}}"
+                                                           FontSize="11" MaxWidth="360" TextWrapping="Wrap" HorizontalAlignment="Left"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </MenuItem.HeaderTemplate>
+                                </MenuItem>
+                                <Separator/>
                                 <MenuItem Header="Importieren…" Click="MiImport_Click"/>
                                 <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
                             </ContextMenu>
@@ -191,22 +160,50 @@
                 </TextBlock.Style>
             </TextBlock>
 
-            <!-- Search -->
-            <StackPanel Orientation="Horizontal" Margin="6">
-                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
-                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="cbSearchScope"
-                          SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                          AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
-                    <ComboBoxItem Content="Alle"/>
-                    <ComboBoxItem Content="Hinzugefügt"/>
-                    <ComboBoxItem Content="Zeit"/>
-                    <ComboBoxItem Content="Text"/>
-                    <ComboBoxItem Content="Typ"/>
-                </ComboBox>
-            </StackPanel>
+            <!-- Search and type filters; the filters move to their own line in a narrow window -->
+            <WrapPanel Margin="6,2,6,4">
+                <StackPanel Orientation="Horizontal" Margin="0,2,18,2">
+                    <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="cbSearchScope"
+                              SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
+                              AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
+                        <ComboBoxItem Content="Alle"/>
+                        <ComboBoxItem Content="Hinzugefügt"/>
+                        <ComboBoxItem Content="Zeit"/>
+                        <ComboBoxItem Content="Text"/>
+                        <ComboBoxItem Content="Typ"/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="5,2,0,2">
+                    <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox Content="Binär"     IsChecked="{Binding FilterBinary}"     Style="{StaticResource FilterCheckBox}"
+                              ToolTip="Rohdaten der Telegramme"/>
+                    <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource FilterCheckBox}"/>
+                </StackPanel>
+            </WrapPanel>
+
+            <!-- What the filter hides; takes no space while everything is visible -->
+            <Border x:Name="filterBar" Padding="6,2">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen und die Suche leeren"/>
+                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+                </DockPanel>
+            </Border>
         </StackPanel>
 
         <!-- ── Log list ─────────────────────────────────────────────────── -->
@@ -244,8 +241,15 @@
                                     Width="150"/>
                     <!-- Takes the remaining width, see FitTextColumn -->
                     <GridViewColumn x:Name="colText" Header="Text"
-                                    DisplayMemberBinding="{Binding Text}"
-                                    Width="280"/>
+                                    Width="280">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock TextTrimming="CharacterEllipsis"
+                                           helpers:SearchHighlight.Text="{Binding Text}"
+                                           helpers:SearchHighlight.Search="{Binding Data.HighlightText, Source={StaticResource Proxy}}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                     <GridViewColumn Header="Daten" Width="76">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
@@ -279,6 +283,7 @@
                         <MenuItem/>
                     </MenuItem>
                     <Separator/>
+                    <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
                     <MenuItem Header="Decoder…"     Click="MiDecoder_Click"/>
                     <MenuItem Header="Importieren…" Click="MiImport_Click"/>
                 </ContextMenu>
@@ -310,40 +315,46 @@
             </TextBlock.Style>
         </TextBlock>
 
-        <!-- ── Bottom bar ──────────────────────────────────────────────── -->
-        <Grid Grid.Row="3" Margin="6,3">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+            <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding NoMatchInfo}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </StackPanel.Style>
+            <TextBlock x:Name="tbNoMatch" TextWrapping="Wrap" TextAlignment="Center"
+                       Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
+                       Text="{Binding NoMatchInfo, NotifyOnTargetUpdated=True}"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite"/>
+            <Button Content="Zurücksetzen" Command="{Binding ResetFilterCommand}" Style="{StaticResource BarButton}"
+                    HorizontalAlignment="Center" Margin="0,8,0,0"/>
+        </StackPanel>
 
-            <Label Content="Protokoll_datei:" Target="{Binding ElementName=tbLogFile}" VerticalAlignment="Center"/>
-            <TextBox x:Name="tbLogFile" Grid.Column="1" Style="{StaticResource InputBox}"
-                     Text="{Binding LogFilePath, UpdateSourceTrigger=LostFocus}"
-                     ToolTip="{Binding LogFilePath}"/>
-            <Button Grid.Column="2" Content="…" Width="26" Margin="4,0,0,0" VerticalAlignment="Center"
-                    AutomationProperties.Name="Protokolldatei auswählen"
-                    ToolTip="Protokolldatei auswählen" Click="BtLogFile_Click"/>
+        <!-- Whether the list follows the new entries; the button is there while it has stopped -->
+        <DockPanel Grid.Row="3" Margin="6,2,6,3">
+            <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                    Visibility="Hidden" Click="BtNewest_Click"/>
+            <TextBlock x:Name="tbFollow" Text="Anzeige folgt den neuesten Einträgen." Margin="5,0,0,0"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
 
-            <!-- Result of the last action on its own line, so a long text doesn't push the file name away -->
-            <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="5,3,5,1" TextWrapping="Wrap"
-                       Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
-                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding StatusText}" Value="">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
-        </Grid>
+        <!-- ── Result of the last action ───────────────────────────────── -->
+        <TextBlock Grid.Row="4" Margin="11,0,11,4" TextWrapping="Wrap"
+                   Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
+                   Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding StatusText}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
     </Grid>
 </Window>
