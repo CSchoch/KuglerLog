@@ -469,8 +469,8 @@ public sealed class TraceView : FrameworkElement
             }
         }
 
-        // Far outside, the drawing would become inexact
-        double Height(double value) => Math.Clamp(Y(number, value, area), area.Top - 5000, area.Bottom + 5000);
+        // In the middle of a pixel, so that level lines are sharp. Far outside, the drawing would become inexact.
+        double Height(double value) => Math.Floor(Math.Clamp(Y(number, value, area), area.Top - 5000, area.Bottom + 5000)) + 0.5;
     }
 
     /// <summary>
