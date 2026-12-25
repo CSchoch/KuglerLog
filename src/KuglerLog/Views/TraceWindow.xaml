@@ -49,6 +49,8 @@
                           ToolTip="Ein eigenes Diagramm für jedes Signal"/>
             <Button x:Name="btCursors" Content="_Cursor holen" Style="{StaticResource BarButton}" Click="BtCursors_Click"
                     ToolTip="Beide Messcursor in den sichtbaren Bereich setzen"/>
+            <Button x:Name="btBookmark" Content="_Lesezeichen…" Style="{StaticResource BarButton}" Click="BtBookmark_Click"
+                    ToolTip="Lesezeichen am Cursor t1 setzen oder bearbeiten (Strg+B)"/>
             <Button x:Name="btSave" Content="Speiche_rn…" Style="{StaticResource BarButton}" Click="BtSave_Click" IsEnabled="False"
                     ToolTip="Als Bild oder als Tabelle für Excel speichern"/>
         </WrapPanel>
@@ -82,6 +84,24 @@
             </Border>
         </Popup>
 
+        <Popup x:Name="bookmarkEditor" PlacementTarget="{Binding ElementName=view}" Placement="Relative" StaysOpen="False"
+               KeyDown="BookmarkEditor_KeyDown">
+            <Border Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="8">
+                <StackPanel Width="300">
+                    <TextBlock><Run Text="Lesezeichen" FontWeight="Bold"/>  <Run x:Name="tbBookmarkTime"/></TextBlock>
+                    <Label Content="_Kommentar (optional):" Target="{Binding ElementName=tbComment}" Padding="0,6,0,2"/>
+                    <TextBox x:Name="tbComment" Padding="2"/>
+                    <TextBlock x:Name="tbBookmarkError" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Assertive"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <Button x:Name="btDeleteBookmark" Content="_Löschen" Padding="8,2" Click="BtDeleteBookmark_Click"/>
+                        <Button x:Name="btSaveBookmark" Content="_Speichern" Padding="8,2" Margin="6,0,0,0" IsDefault="True"
+                                Click="BtSaveBookmark_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+
         <Grid x:Name="picture" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="150"/>
@@ -96,10 +116,13 @@
             </Grid.ColumnDefinitions>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                <local:TraceView x:Name="view" AutomationProperties.Name="Kurven"
-                                 AutomationProperties.HelpText="Pfeiltasten verschieben, Plus und Minus zoomen, Strg und Pfeiltasten bewegen den Cursor t1, mit Umschalt den Cursor t2">
+                <local:TraceView x:Name="view" ContextMenuOpening="View_ContextMenuOpening" AutomationProperties.Name="Kurven"
+                                 AutomationProperties.HelpText="Pfeiltasten verschieben, Plus und Minus zoomen, Strg und Pfeiltasten bewegen den Cursor t1, mit Umschalt den Cursor t2, Strg und B setzt ein Lesezeichen am Cursor t1">
                     <local:TraceView.ContextMenu>
                         <ContextMenu x:Name="viewMenu">
+                            <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
+                            <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
+                            <Separator/>
                             <MenuItem Header="Autoskalierung" Click="BtScale_Click"/>
                             <MenuItem Header="Alles zeigen" InputGestureText="Pos1" Click="BtAll_Click"/>
                             <MenuItem Header="Zoom zurück" InputGestureText="Strg+Z" Click="BtBack_Click"/>

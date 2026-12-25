@@ -14,6 +14,8 @@ namespace KuglerLog.Services;
 ///   # Art: Programm, Fehler        entry type, only if it is not just "Steuerung"
 ///   # Rohdaten Typ 7: 0000484103   type and bytes of a data message, without the zeros at the end
 ///   # Trace 3 ab Wert 360 …         samples of a trace, see TraceFormat
+/// Bookmarks are added at the end when they are set, so they name their entry by its times; the last line counts:
+///   # Lesezeichen: added;deviceTime;comment
 /// Entry lines always start with a digit, so the two can't be confused.
 /// A new file starts every day, and when the file exceeds MaxFileSizeBytes.
 /// </summary>
@@ -80,15 +82,19 @@ public sealed class CsvExportService
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         RotateIfNeeded();
 
-        using var stream = OpenLogFile();
+        using var stream = OpenLogFile(_logFilePath, FileMode.OpenOrCreate, waits: LastError == "");
+        var text = new StringBuilder();
+        if (stream.Length == 0) text.Append(Header);
+        foreach (var entry in entries) text.Append(FormatLine(entry));
+        AppendText(stream, text);
+    }
+
+    private static void AppendText(FileStream stream, StringBuilder text)
+    {
         var encoding = DetectEncoding(stream);
         long oldLength = stream.Length;
-
-        var text = new StringBuilder();
-        if (oldLength == 0) text.Append(Header);
-        else if (!EndsWithNewLine(stream, encoding)) text.Append("\r\n"); // cut off by a power failure
+        if (oldLength > 0 && !EndsWithNewLine(stream, encoding)) text.Insert(0, "\r\n"); // cut off by a power failure
         stream.Seek(0, SeekOrigin.End);
-        foreach (var entry in entries) text.Append(FormatLine(entry));
         try
         {
             if (oldLength == 0) stream.Write(encoding.GetPreamble());
@@ -103,19 +109,17 @@ public sealed class CsvExportService
     }
 
     /// <summary>Opens the file, waiting briefly if another KuglerLog is writing to it right now.</summary>
-    private FileStream OpenLogFile()
+    /// <param name="waits">False after an earlier failure, so a file that stays locked does not slow down the program.</param>
+    private static FileStream OpenLogFile(string path, FileMode mode, bool waits)
     {
         long giveUpAt = Environment.TickCount64 + 500;
         while (true)
         {
             try
             {
-                return new FileStream(_logFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
-                                      bufferSize: 0);
+                return new FileStream(path, mode, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
             }
-            // No waiting after an earlier failure, so a file that stays locked does not slow down the program
-            catch (IOException ex) when (FileErrorText.IsInUse(ex) && LastError == ""
-                                       && Environment.TickCount64 < giveUpAt)
+            catch (IOException ex) when (FileErrorText.IsInUse(ex) && waits && Environment.TickCount64 < giveUpAt)
             {
                 Thread.Sleep(Random.Shared.Next(1, 10)); // random, so two programs do not keep colliding
             }
@@ -144,6 +148,51 @@ public sealed class CsvExportService
         var end = new byte[newLine.Length];
         stream.ReadExactly(end);
         return end.AsSpan().SequenceEqual(newLine);
+    }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Adds a bookmark to the file that contains its entry, or a line that it was deleted.
+    /// Returns the reason if that failed, otherwise an empty text.
+    /// </summary>
+    public string SaveBookmark(Bookmark bookmark, bool isDeleted)
+    {
+        lock (_lock)
+        {
+            if (string.IsNullOrEmpty(_logFilePath)) return "Kein Dateiname angegeben";
+            try
+            {
+                using var stream = OpenLogFile(FileOf(bookmark.Added), FileMode.Open, waits: true);
+                var changed = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+                AppendText(stream, new StringBuilder(bookmark.ToLine(isDeleted)).Append("\r\n"));
+                File.SetLastWriteTimeUtc(stream.SafeFileHandle, changed); // tells the day of the entries, see DayOf
+                return "";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return FileErrorText.Describe(ex);
+            }
+        }
+    }
+
+    /// <summary>The newest part of the log that begins before this time.</summary>
+    private string FileOf(DateTime added)
+    {
+        var files = OlderFiles().Select(f => f.Path).ToList();
+        if (File.Exists(_logFilePath)) files.Add(_logFilePath);
+        return files.FindLast(path => FirstTime(path) <= added) ?? _logFilePath;
+    }
+
+    private static DateTime? FirstTime(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var encoding = DetectEncoding(stream);
+        stream.Position = 0;
+        using var reader = new StreamReader(stream, encoding);
+        for (int i = 0; i < 100 && reader.ReadLine() is { } line; i++) // the header and lines damaged by hand
+            if (LogLine.ReadDateTime(line) is { } time) return time;
+        return null;
     }
 
     // ── Rotation ──────────────────────────────────────────────────────────────

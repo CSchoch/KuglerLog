@@ -25,10 +25,13 @@ public sealed class TraceWindowTests
 
     private static Task<TraceData?> Read(List<LogEntry> entries) => Task.FromResult<TraceData?>(TraceData.Build(new ListRows([.. entries])));
 
-    private static Task Test(List<LogEntry> entries, Func<TraceWindow, TraceView, Task> test, bool isLive = false) => Ui.Run(async () =>
+    private static BookmarkList NoBookmarks() => new((_, _) => "");
+
+    private static Task Test(List<LogEntry> entries, Func<TraceWindow, TraceView, Task> test, bool isLive = false,
+                             BookmarkList? bookmarks = null) => Ui.Run(async () =>
     {
         TraceWindow.ResetLook();
-        var window = new TraceWindow(_ => Read(entries), isLive) { WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        var window = new TraceWindow(_ => Read(entries), isLive, bookmarks ?? NoBookmarks()) { WindowStartupLocation = WindowStartupLocation.CenterScreen };
         window.Show();
         window.Activate();
         await window.FirstRead;
@@ -465,7 +468,7 @@ public sealed class TraceWindowTests
             await Wait.Until(() => window.lbSignals.Items.Count == 3, "values that have left the list");
             Assert.Equal(0, Choice(window, "r_X").Signal.Count);
             Assert.Equal("–", Choice(window, "r_X").First);
-        }, isLive: true);
+        }, isLive: true, NoBookmarks());
     }
 
     [Fact]
@@ -496,7 +499,7 @@ public sealed class TraceWindowTests
             Assert.True(window.btStop.IsEnabled);
             window.cbWindow.SelectedIndex = 0;
             Assert.True(view.From < At(0));
-        }, isLive: true);
+        }, isLive: true, NoBookmarks());
     }
 
     [Fact]
@@ -507,7 +510,7 @@ public sealed class TraceWindowTests
             Enumerable.Range(0, 20_000).SelectMany(i => new[] { i % 1000 == 999 ? float.NaN : MathF.Sin(i * 0.01f), i % 2 }).ToArray());
         var samples = new List<TraceSamples> { Samples(0) };
         TraceWindow.ResetLook();
-        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new ListRows([], [.. samples]))), isLive: true);
+        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new ListRows([], [.. samples]))), isLive: true, NoBookmarks());
         window.Show();
         await window.FirstRead;
         window.ShowSignal("Position");
@@ -540,12 +543,15 @@ public sealed class TraceWindowTests
             part.AddSamples(new SampleGroup(0, Start, 1, 0, 10, [new("x", "", false)], 100));
         }
         public void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values) => throw new IOException();
+        public DateTime AddedOf(int row) => Start;
+        public DateTime DeviceOf(int row) => Start;
+        public string FileOf(int row) => "";
     }
 
     [Fact]
     public Task Samples_that_cannot_be_read_are_reported() => Ui.Run(async () =>
     {
-        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new LostRows())), isLive: false);
+        var window = new TraceWindow(_ => Task.FromResult<TraceData?>(TraceData.Build(new LostRows())), isLive: false, NoBookmarks());
         window.Show();
         await window.FirstRead;
         window.ShowSignal("x");
@@ -584,15 +590,171 @@ public sealed class TraceWindowTests
     public Task Window_can_be_closed_while_values_are_read() => Ui.Run(async () =>
     {
         var reading = new TaskCompletionSource<TraceData?>();
-        var window = new TraceWindow(_ => reading.Task, isLive: true);
+        var window = new TraceWindow(_ => reading.Task, isLive: true, NoBookmarks());
         window.Show();
         window.Close();
         reading.SetResult(null);
         await window.FirstRead;
 
-        window = new TraceWindow(token => Task.Delay(-1, token).ContinueWith<TraceData?>(_ => throw new IOException()), isLive: true);
+        window = new TraceWindow(token => Task.Delay(-1, token).ContinueWith<TraceData?>(_ => throw new IOException()), isLive: true, NoBookmarks());
         window.Show();
         window.Close();
         await window.FirstRead;
+    });
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private static Point Star(TraceView view, long time) => new(view.PositionOf(time), view.BookmarkTrack.Top + 10);
+
+    [Fact]
+    public async Task Bookmarks_are_shown_and_clicked()
+    {
+        var first  = new Bookmark(Start.AddSeconds(10), Start.AddSeconds(10), "Pumpe läuft an");
+        var bookmarks = new BookmarkList((_, _) => "", [first, new Bookmark(Start.AddSeconds(30.5), Start.AddSeconds(30.5))]);
+        await Test(Entries(61), async (window, view) =>
+        {
+            window.ShowSignal("r_X");
+            await Ui.Idle();
+            Assert.Equal(20, view.BookmarkTrack.Height);
+            Assert.Equal(view.MessageTrack.Bottom, view.BookmarkTrack.Top);
+
+            var rows = new List<int>();
+            view.MessageClicked += (_, row) => rows.Add(row);
+            Click(view, Star(view, At(10)));
+            Assert.Equal(At(10), view.Cursor1);
+            Click(view, Star(view, At(30.5))); // between two messages
+            Assert.Equal(At(30.5), view.Cursor1);
+            Assert.Equal([10], rows);
+
+            Assert.Same(Cursors.Hand, view.CursorAt(Star(view, At(10))));
+            Assert.Null(view.BookmarkAt(Star(view, At(20))));
+            view.ShowTip(Star(view, At(10)));
+            Assert.Equal("24.12.2026 10:00:10:000\nPumpe läuft an", view.Tip);
+            view.ShowTip(Star(view, At(30.5)));
+            Assert.Equal("24.12.2026 10:00:30:500", view.Tip);
+            view.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            Assert.Equal("", view.Tip);
+
+            bookmarks.Remove(first);
+            bookmarks.Remove(bookmarks.All[0]);
+            await Ui.Idle();
+            Assert.Equal(0, view.BookmarkTrack.Height);
+        }, bookmarks: bookmarks);
+    }
+
+    [Fact]
+    public async Task Bookmark_is_set_changed_and_deleted_at_the_cursor()
+    {
+        string error = "";
+        var saved = new List<string>();
+        var bookmarks = new BookmarkList((b, isDeleted) =>
+        {
+            if (error == "") saved.Add(b.ToLine(isDeleted));
+            return error;
+        });
+        await Test(Entries(61), async (window, view) =>
+        {
+            window.btSignals.IsChecked = false;
+            view.SetCursors(At(10), At(14));
+            Ui.Click(window.btBookmark);
+            Assert.True(window.bookmarkEditor.IsOpen);
+            Assert.Equal("24.12.2026 10:00:10:000", window.tbBookmarkTime.Text);
+            Assert.Equal(Visibility.Collapsed, window.btDeleteBookmark.Visibility);
+            Assert.Equal(Visibility.Collapsed, window.tbBookmarkError.Visibility);
+
+            // The window stays open with the text if saving fails
+            window.tbComment.Text = " Ventil; zu ";
+            error = "Zugriff verweigert";
+            Ui.Click(window.btSaveBookmark);
+            Assert.True(window.bookmarkEditor.IsOpen);
+            Assert.Equal("Nicht gespeichert: Zugriff verweigert", window.tbBookmarkError.Text);
+            Assert.Equal(Visibility.Visible, window.tbBookmarkError.Visibility);
+            error = "";
+            Ui.Click(window.btSaveBookmark);
+            Assert.False(window.bookmarkEditor.IsOpen);
+
+            Ui.Click(window.btBookmark);
+            Assert.Equal("Ventil; zu", window.tbComment.Text);
+            window.tbComment.Text = "Ventil offen";
+            Ui.Click(window.btSaveBookmark);
+            Assert.Equal("Ventil offen", Assert.Single(bookmarks.All).Comment);
+
+            Ui.Click(window.btBookmark);
+            RaiseKey(window.tbComment, Key.A);
+            RaiseKey(window.tbComment, Key.Escape);
+            Assert.False(window.bookmarkEditor.IsOpen);
+
+            Ui.WithCtrl(() => RaiseKey(view, Key.B));
+            Assert.True(window.bookmarkEditor.IsOpen);
+            Ui.WithCtrl(() => RaiseKey(view, Key.B)); // already open
+            Ui.Click(window.btDeleteBookmark);
+            Assert.Empty(bookmarks.All);
+            await Ui.Idle();
+            RaiseKey(view, Key.B); // without Ctrl
+            Assert.False(window.bookmarkEditor.IsOpen);
+
+            const string place = "24.12.2026 10:00:10:000;24.12.2026 10:00:10:000;";
+            Assert.Equal([$"# Lesezeichen: {place}Ventil; zu", $"# Lesezeichen: {place}Ventil offen", $"# Lesezeichen gelöscht: {place}"], saved);
+        }, bookmarks: bookmarks);
+    }
+
+    [Fact]
+    public async Task Bookmark_is_set_and_deleted_in_the_menu()
+    {
+        string error = "";
+        var bookmarks = new BookmarkList((_, _) => error);
+        await Test(Entries(61), async (window, view) =>
+        {
+            window.btSignals.IsChecked = false;
+            window.ShowSignal("r_X");
+            view.SetRange(At(20), At(24)); // so that there is room between the messages
+            await Ui.Idle();
+            window.PrepareMenu(new Point(view.PositionOf(At(21.5)), 50));
+            Assert.Equal("Lesezeichen setzen…", window.miBookmark.Header);
+            Assert.Equal(Visibility.Collapsed, window.miDeleteBookmark.Visibility);
+            Ui.Click(window.miBookmark);
+            await Ui.Idle();
+            Ui.Click(window.btSaveBookmark);
+            var bookmark = Assert.Single(bookmarks.All);
+            Assert.InRange((bookmark.Added - Start).TotalSeconds, 21.49, 21.51);
+            await Ui.Idle();
+
+            window.PrepareMenu(Star(view, bookmark.Device.Ticks));
+            Assert.Equal("Lesezeichen bearbeiten…", window.miBookmark.Header);
+            Assert.Equal(Visibility.Visible, window.miDeleteBookmark.Visibility);
+            error = "Zugriff verweigert";
+            Ui.Click(window.miDeleteBookmark);
+            Assert.True(window.bookmarkEditor.IsOpen);
+            Assert.EndsWith(error, window.tbBookmarkError.Text);
+            window.bookmarkEditor.IsOpen = false;
+            error = "";
+            Ui.Click(window.miDeleteBookmark);
+            Assert.Empty(bookmarks.All);
+
+            // Opened with the keyboard: at the cursor t1
+            view.SetCursors(At(22), At(23));
+            view.RaiseEvent(MenuOpening(view));
+            Ui.Click(window.miBookmark);
+            await Ui.Idle();
+            Assert.Equal("24.12.2026 10:00:22:000", window.tbBookmarkTime.Text);
+        }, bookmarks: bookmarks);
+    }
+
+    private static RoutedEventArgs MenuOpening(TraceView view)
+    {
+        // Windows creates it; there is no public constructor
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        return (RoutedEventArgs)typeof(ContextMenuEventArgs).GetConstructor(hidden, [typeof(object), typeof(bool), typeof(double), typeof(double)])!
+            .Invoke([view, true, -1.0, -1.0]);
+    }
+
+    [Fact]
+    public Task Empty_log_has_no_place_for_a_bookmark() => Test([], (window, view) =>
+    {
+        window.PrepareMenu(new Point(-1, -1));
+        Assert.False(window.miBookmark.IsEnabled);
+        Ui.Click(window.btBookmark);
+        Assert.False(window.bookmarkEditor.IsOpen);
+        return Task.CompletedTask;
     });
 }

@@ -15,6 +15,15 @@ public interface ITraceRows
 
     /// <summary>Reads samples of one signal into the array. Called from several threads at once.</summary>
     void ReadSamples(ReadOnlySpan<SamplePlace> places, float[] values);
+
+    /// <summary>Time of the PC. Later rows have the same or a later one.</summary>
+    DateTime AddedOf(int row);
+
+    /// <summary>Time of the controller, or DateTime.MinValue if the entry has none.</summary>
+    DateTime DeviceOf(int row);
+
+    /// <summary>Path of the opened file, empty in the running list.</summary>
+    string FileOf(int row);
 }
 
 /// <summary>Entries of the list in the main window, and samples that arrived at the same time.</summary>
@@ -23,6 +32,11 @@ public sealed class ListRows(IReadOnlyList<LogEntry> entries, IReadOnlyList<Trac
     /// <summary>The samples follow the entries.</summary>
     public int Count => entries.Count + (samples?.Count ?? 0);
     public IReadOnlyList<string> Sources { get; } = [""];
+
+    // The samples are behind the entries, although they arrived between them
+    public DateTime AddedOf(int row) => row < entries.Count ? entries[row].Added : DateTime.MaxValue;
+    public DateTime DeviceOf(int row) => entries[row].DeviceTime;
+    public string FileOf(int row) => "";
 
     public void ReadValues(int from, int to, TracePart part)
     {
@@ -267,6 +281,45 @@ public sealed class TraceData
         int next = PointCurve.FirstAtOrAfter(times, time);
         int best = next < times.Length && (next == 0 || times[next] - time <= time - times[next - 1]) ? next : next - 1;
         return best >= 0 && Math.Abs(times[best] - time) <= distance ? rows[best] : null;
+    }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// New bookmark for the message nearest to a time, or for the time itself if there is no message
+    /// in the given distance.
+    /// </summary>
+    public Bookmark BookmarkAt(long time, long distance)
+    {
+        time = Math.Clamp(time, Start, End);
+        if ((NearestMessage(time, 0) ?? NearestMessage(time, distance)) is { } row)
+            return new Bookmark(_rows.AddedOf(row), _rows.DeviceOf(row), "", _rows.FileOf(row));
+        if (Nearest(_messageTimes, _messageRows, time, long.MaxValue) is not { } near)
+            return new Bookmark(new DateTime(time), new DateTime(time), "", _rows.FileOf(0));
+        long added = _rows.AddedOf(near).Ticks + time - _times[near];
+        return new Bookmark(new DateTime(Math.Max(0, added)), new DateTime(time), "", _rows.FileOf(near));
+    }
+
+    /// <summary>Place of a bookmark on the time axis.</summary>
+    public long TimeOf(Bookmark bookmark)
+    {
+        if (bookmark.Device > DateTime.MinValue) return bookmark.Device.Ticks;
+
+        // A message of KuglerLog: its time was corrected by the difference between the two clocks
+        int from = 0, to = _times.Length;
+        while (from < to)
+        {
+            int middle = (from + to) / 2;
+            if (_rows.AddedOf(middle) < bookmark.Added) from = middle + 1;
+            else to = middle;
+        }
+        int row = from;
+        while (row < _times.Length && !IsNear(row)) row++;
+        if (row == _times.Length)
+            for (row = from - 1; row >= 0 && !IsNear(row);) row--;
+        return bookmark.Added.Ticks + (row < 0 ? 0 : _times[row] - _rows.AddedOf(row).Ticks);
+
+        bool IsNear(int candidate) => _times[candidate] > 0 && _rows.FileOf(candidate) == bookmark.File;
     }
 
     /// <summary>Points of a signal. Samples may have to be read from the file first, so for them use CurveAsync.</summary>

@@ -53,6 +53,9 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
 
     public SavedLog? Log { get; private set; }
 
+    /// <summary>Bookmarks in the opened files; null until they are open.</summary>
+    public BookmarkList? Bookmarks { get; private set; }
+
     public SavedLogViewModel() => _searchDelay.Tick += (_, _) => _ = ApplyFilterAsync();
 
     public async Task OpenAsync(IReadOnlyList<string> paths)
@@ -67,6 +70,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
             return;
         }
         Log       = log;
+        Bookmarks = new BookmarkList(SaveBookmark, log.Bookmarks);
         ErrorText = log.Errors.Count == 0 ? "" : "Nicht geöffnet: " + string.Join("; ", log.Errors);
         IsOpen    = log.Files.Count > 0;
         HasBinary = log.HasBinary;
@@ -111,6 +115,10 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
                                             item => IndexOf(item.Row));
         StatusText = visible is null ? Entries(count) : $"{count.ToString("N0", German)} von {log.Count.ToString("N0", German)} Einträgen";
     }
+
+    // The recording may have given the file another name since it was opened. The service finds it then.
+    private static string SaveBookmark(Bookmark bookmark, bool isDeleted) =>
+        new CsvExportService { LogFilePath = bookmark.File }.SaveBookmark(bookmark, isDeleted);
 
     private static string Entries(int count) => count.ToString("N0", German) + (count == 1 ? " Eintrag" : " Einträge");
 

@@ -334,7 +334,7 @@ public partial class MainWindow : Window
         if (_traceWindow is null)
         {
             (_traceEntries, _traceSamples) = ([], []); // the new window has no curves yet
-            _traceWindow = new TraceWindow(ReadCurves, isLive: true) { Owner = this };
+            _traceWindow = new TraceWindow(ReadCurves, isLive: true, _vm.Bookmarks) { Owner = this };
             _traceWindow.Closed += (_, _) => _traceWindow = null;
             _traceWindow.RowChosen += (_, row) => SelectEntry(_traceEntries[row]);
             _traceWindow.Show();
