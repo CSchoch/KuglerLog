@@ -77,7 +77,7 @@ public partial class SavedLogWindow : Window
     {
         if (_traceWindow is null)
         {
-            _traceWindow = new TraceWindow(async token => await _vm.ReadCurvesAsync(token), isLive: false) { Owner = this };
+            _traceWindow = new TraceWindow(async token => await _vm.ReadCurvesAsync(token), isLive: false, _vm.Bookmarks!) { Owner = this };
             _traceWindow.Closed += (_, _) => _traceWindow = null;
             _traceWindow.RowChosen += (_, row) => SelectRow(row);
             _traceWindow.Show();

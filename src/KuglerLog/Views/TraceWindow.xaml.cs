@@ -43,6 +43,7 @@ public partial class TraceWindow : Window
     private TraceData _data = TraceData.Empty;
     private readonly bool _isLive;
     private bool _isRunning = true;
+    private readonly BookmarkList _bookmarks;
     private string? _wanted; // signal to show as soon as the values are there
 
     /// <summary>The user has clicked the mark of a message.</summary>
@@ -53,10 +54,11 @@ public partial class TraceWindow : Window
 
     /// <param name="read">Reads the values in the background; null if nothing has changed.</param>
     /// <param name="isLive">True if entries are still being added, then the values are read again and again.</param>
-    public TraceWindow(Func<CancellationToken, Task<TraceData?>> read, bool isLive)
+    /// <param name="bookmarks">Bookmarks to show and to change.</param>
+    public TraceWindow(Func<CancellationToken, Task<TraceData?>> read, bool isLive, BookmarkList bookmarks)
     {
         InitializeComponent();
-        (_read, _isLive) = (read, isLive);
+        (_read, _isLive, _bookmarks) = (read, isLive, bookmarks);
         lbValues.ItemsSource = _selected;
         endless.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
         cbWindow.ItemsSource = TimeWindows;
@@ -70,7 +72,13 @@ public partial class TraceWindow : Window
         timeBar.Changed     += (_, part) => ChooseTime(part.From, part.To);
         valueBar.Changed    += (_, part) => ChooseValues(part.From, part.To);
         view.MessageClicked += (_, row) => RowChosen?.Invoke(this, row);
-        Closed += (_, _) => _closed.Cancel();
+        _bookmarks.Changed  += ShowBookmarks;
+        ShowBookmarks(this, EventArgs.Empty);
+        Closed += (_, _) =>
+        {
+            _closed.Cancel();
+            _bookmarks.Changed -= ShowBookmarks;
+        };
         FirstRead = ReadAsync();
         _ = FollowAsync();
     }
@@ -424,6 +432,93 @@ public partial class TraceWindow : Window
     private void BtBack_Click(object sender, RoutedEventArgs e) => view.ZoomBack();
 
     private void BtCursors_Click(object sender, RoutedEventArgs e) => view.PlaceCursors();
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private Bookmark? _atMenu, _edited;
+
+    private void ShowBookmarks(object? sender, EventArgs e) => view.SetBookmarks(_bookmarks.All);
+
+    private bool IsSet(Bookmark? bookmark) => bookmark is not null && _bookmarks.All.Any(bookmark.IsSamePlace);
+
+    private void View_ContextMenuOpening(object sender, ContextMenuEventArgs e) => PrepareMenu(new Point(e.CursorLeft, e.CursorTop));
+
+    /// <summary>The menu offers what is possible at the place of the click.</summary>
+    internal void PrepareMenu(Point at)
+    {
+        _atMenu = _data.End == 0 ? null : view.FindBookmark(view.TimeFor(at));
+        miBookmark.IsEnabled        = _atMenu is not null;
+        miBookmark.Header           = IsSet(_atMenu) ? "Lesezeichen bearbeiten…" : "Lesezeichen setzen…";
+        miDeleteBookmark.Visibility = IsSet(_atMenu) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MiBookmark_Click(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => EditBookmark(_atMenu!)); // the closing menu would close it again
+
+    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e) => DeleteBookmark(_atMenu!);
+
+    private void BtBookmark_Click(object sender, RoutedEventArgs e) => EditAtCursor();
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key != Key.B || !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+        EditAtCursor();
+        e.Handled = true;
+    }
+
+    private void EditAtCursor()
+    {
+        if (_data.End == 0 || bookmarkEditor.IsOpen) return;
+        view.ShowTime(view.Cursor1); // may be outside the visible range
+        EditBookmark(view.FindBookmark(view.Cursor1));
+    }
+
+    private void EditBookmark(Bookmark bookmark, string error = "")
+    {
+        _edited = bookmark;
+        long time = _data.TimeOf(bookmark);
+        tbBookmarkTime.Text = LogEntry.FormatAdded(new DateTime(time), true);
+        tbComment.Text = bookmark.Comment;
+        btDeleteBookmark.Visibility = IsSet(bookmark) ? Visibility.Visible : Visibility.Collapsed;
+        ShowBookmarkError(error);
+        bookmarkEditor.HorizontalOffset = view.PositionOf(time) + 8;
+        bookmarkEditor.VerticalOffset   = view.Diagram.Top + 24;
+        bookmarkEditor.IsOpen = true;
+        tbComment.Focus();
+        tbComment.SelectAll();
+    }
+
+    private void BookmarkEditor_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        bookmarkEditor.IsOpen = false;
+        e.Handled = true;
+    }
+
+    private void BtSaveBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        string error = _bookmarks.Set(_edited! with { Comment = tbComment.Text });
+        ShowBookmarkError(error);
+        bookmarkEditor.IsOpen = error != "";
+    }
+
+    private void BtDeleteBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        bookmarkEditor.IsOpen = false;
+        DeleteBookmark(_edited!);
+    }
+
+    private void DeleteBookmark(Bookmark bookmark)
+    {
+        if (_bookmarks.Remove(bookmark) is not "" and var error) EditBookmark(bookmark, error);
+    }
+
+    private void ShowBookmarkError(string error)
+    {
+        tbBookmarkError.Text = $"Nicht gespeichert: {error}";
+        tbBookmarkError.Visibility = error == "" ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     // ── Save ──────────────────────────────────────────────────────────────────
 

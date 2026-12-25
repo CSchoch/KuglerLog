@@ -180,4 +180,34 @@ public sealed class SavedLogTests : IDisposable
         int[]? byTime = await log.FilterAsync(Everything with { Controller = false, Search = "10:00:01" }, None);
         Assert.Equal([1], byTime!);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // Delphi
+    public async Task Bookmarks_are_read_and_do_not_belong_to_the_entry_above(bool isUtf16)
+    {
+        string path = Write("Log.txt", Entry(1, "a"), Entry(2, "b"));
+        if (isUtf16) File.WriteAllText(path, File.ReadAllText(path), new UnicodeEncoding(false, false));
+        // A group of samples, in which every "#" line is a sample
+        string group = "24.12.2026 10:00:03:000;24.12.2026 10:00:03:000;Trace\r\n    # Art: Steuerung, Binär\r\n    # Trace 1 ab Wert 0 alle 10 ms: x\r\n    # 1\r\n    # 2\r\n";
+        File.AppendAllText(path, group, isUtf16 ? new UnicodeEncoding(false, false) : new UTF8Encoding(false));
+
+        var csv = new CsvExportService { LogFilePath = path };
+        string comment = new('ü', 200);
+        var first = new Bookmark(Time.AddSeconds(1), Time);
+        Assert.Equal("", csv.SaveBookmark(first, false));
+        Assert.Equal("", csv.SaveBookmark(first with { Comment = comment }, false));
+        Assert.Equal("", csv.SaveBookmark(new Bookmark(Time.AddSeconds(2), Time.AddSeconds(1), "weg"), false));
+        Assert.Equal("", csv.SaveBookmark(new Bookmark(Time.AddSeconds(2), Time.AddSeconds(1)), true));
+        File.AppendAllText(path, "# Lesezeichen: ?\r\n", isUtf16 ? new UnicodeEncoding(false, false) : new UTF8Encoding(false));
+
+        using var log = await SavedLog.OpenAsync([path], None);
+        Assert.Equal(3, log.Count);
+        Assert.Equal(new Bookmark(Time.AddSeconds(1), Time, comment, path), Assert.Single(log.Bookmarks));
+        Assert.True(log.Bookmarks.Single().IsFor(log.Read(0)));
+        Assert.DoesNotContain("Lesezeichen", log.Read(2).Data);
+        var data = TraceData.Build(log, None);
+        Assert.Equal(2, Assert.Single(data.Signals).Count);
+        Assert.Equal((Time.AddSeconds(1), Time, path), (log.AddedOf(0), log.DeviceOf(0), log.FileOf(0)));
+    }
 }

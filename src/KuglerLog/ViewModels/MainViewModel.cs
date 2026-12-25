@@ -139,6 +139,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel()
     {
+        Bookmarks = new BookmarkList(_csv.SaveBookmark);
         ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
@@ -258,6 +259,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public int ListCount => _allEntries.Count;
+
+    /// <summary>Bookmarks that were set since the start of the program.</summary>
+    public BookmarkList Bookmarks { get; }
 
     /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
     public List<LogEntry> GetEntries() => [.. _allEntries];

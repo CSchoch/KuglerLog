@@ -32,6 +32,7 @@ public sealed class SavedLog : ITraceRows, IDisposable
     {
         /// <summary>Bytes per character of the plain ASCII parts.</summary>
         public int Step => Encoding is UnicodeEncoding ? 2 : 1;
+        public List<Bookmark> Bookmarks { get; } = [];
         public void Dispose() => Handle.Dispose();
     }
 
@@ -45,6 +46,9 @@ public sealed class SavedLog : ITraceRows, IDisposable
     public IReadOnlyList<string> Errors { get; }
     public IReadOnlyList<string> Files => _files.Select(f => f.Path).ToList();
     public int Count => _items.Length;
+
+    /// <summary>Bookmarks that the files contained when they were opened.</summary>
+    public IEnumerable<Bookmark> Bookmarks => _files.SelectMany(f => f.Bookmarks);
 
     private SavedLog(List<LogFile> files, Item[] items, IReadOnlyList<string> errors)
     {
@@ -157,6 +161,12 @@ public sealed class SavedLog : ITraceRows, IDisposable
                 long time = items.Count > 0 ? items[^1].Added : 0;
                 items.Add(new Item(time, (ulong)at | (ulong)EntryType.Controller << TypeShift | PlainText));
             }
+            else if (text.StartsWith(Bookmark.LineStart))
+            {
+                if (Bookmark.Read(file.Encoding.GetString(line).Trim(), file.Path, out bool isDeleted) is not { } bookmark) return;
+                file.Bookmarks.RemoveAll(b => b.IsSamePlace(bookmark)); // a later line replaces an earlier one
+                if (!isDeleted) file.Bookmarks.Add(bookmark);
+            }
             else if (text.StartsWith("# Art: ") && items.Count > 0)
                 items[^1] = new Item(items[^1].Added, items[^1].Location & ~(0xFUL << TypeShift) | (ulong)ReadType(text) << TypeShift);
         }
@@ -218,6 +228,10 @@ public sealed class SavedLog : ITraceRows, IDisposable
 
     public string FileName(int row) => Path.GetFileName(_files[_items[row].File].Path);
     public EntryType TypeOf(int row) => _items[row].Type;
+
+    public string FileOf(int row) => _files[_items[row].File].Path;
+    public DateTime AddedOf(int row) => new(_items[row].Added);
+    public DateTime DeviceOf(int row) => Read(row).DeviceTime;
 
     /// <summary>True if there are entries with binary data, such as samples of a trace.</summary>
     public bool HasBinary { get; }
@@ -367,12 +381,21 @@ public sealed class SavedLog : ITraceRows, IDisposable
             int length = lineLength;
             while (length < bytes.Length)
             {
-                if (bytes[length] is not ((byte)' ' or (byte)'#')) return length;
+                if (bytes[length] is not ((byte)' ' or (byte)'#') || IsBookmark(bytes[length..], step)) return length;
                 int next = LineEnd(bytes[length..], step);
                 if (next == 0) return atEnd ? bytes.Length : 0;
                 length += next;
             }
             return atEnd ? length : 0;
+        }
+
+        /// <summary>Bookmarks are added at the end of the file, so they don't belong to the entry above them.</summary>
+        private static bool IsBookmark(ReadOnlySpan<byte> line, int step)
+        {
+            if (line.Length < Bookmark.LineStart.Length * step) return false;
+            for (int i = 0; i < Bookmark.LineStart.Length; i++)
+                if (line[i * step] != Bookmark.LineStart[i]) return false;
+            return true;
         }
     }
 

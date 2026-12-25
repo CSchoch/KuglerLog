@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using KuglerLog.Models;
@@ -9,12 +10,12 @@ namespace KuglerLog.Views;
 /// <summary>
 /// Draws curves above a common time axis in the style of the SIMOTION trace: all in one diagram,
 /// each with its own scale, and the axis belongs to the selected curve. TRUE/FALSE values and the
-/// log messages are narrow tracks below. Two cursors measure.
+/// log messages are narrow tracks below, and so are the bookmarks if there are any. Two cursors measure.
 /// </summary>
 public sealed class TraceView : FrameworkElement
 {
     private const double Left = 84, Right = 10, Top = 8, AxisHeight = 40, Gap = 6,
-                         MinPlotHeight = 110, BitHeight = 24, MessageHeight = 20, RowHeight = 16;
+                         MinPlotHeight = 110, BitHeight = 24, MessageHeight = 20, BookmarkHeight = 20, RowHeight = 16;
     private const double GrabDistance = 5;
     private const long MinRange = 10 * TimeSpan.TicksPerMillisecond;
 
@@ -25,7 +26,7 @@ public sealed class TraceView : FrameworkElement
     private IReadOnlyList<Pen> _pens = [];
     private List<Lane> _lanes = [];
     private List<(Rect Area, int Curve)> _legend = [];
-    private Rect _messages;
+    private Rect _messages, _marked; // tracks of the messages and the bookmarks
     private readonly DrawingVisual _cursorLayer = new(); // moves without drawing the curves again
 
     public TraceView()
@@ -40,14 +41,14 @@ public sealed class TraceView : FrameworkElement
 
     // ── Look ──────────────────────────────────────────────────────────────────
 
-    private sealed record Look(Brush Frame, Brush Plot, Brush Text, Brush Grid, Brush Weak, Brush Error);
+    private sealed record Look(Brush Frame, Brush Plot, Brush Text, Brush Grid, Brush Weak, Brush Error, Brush Star);
 
-    private static readonly Look Black = new(Solid("#3C3C3C"), Brushes.Black, Solid("#E6E6E6"), Solid("#4C4C4C"), Solid("#8C8C8C"), Solid("#FF5A5A"));
-    private static readonly Look White = new(Solid("#F0F0F0"), Brushes.White, Brushes.Black, Solid("#CFCFCF"), Solid("#767676"), Solid("#D13438"));
+    private static readonly Look Black = new(Solid("#3C3C3C"), Brushes.Black, Solid("#E6E6E6"), Solid("#4C4C4C"), Solid("#8C8C8C"), Solid("#FF5A5A"), Solid("#FFD35C"));
+    private static readonly Look White = new(Solid("#F0F0F0"), Brushes.White, Brushes.Black, Solid("#CFCFCF"), Solid("#767676"), Solid("#D13438"), Solid("#9A6700"));
 
     private Look Colors => SystemParameters.HighContrast
         ? new(SystemColors.WindowBrush, SystemColors.WindowBrush, SystemColors.WindowTextBrush, SystemColors.GrayTextBrush,
-              SystemColors.GrayTextBrush, SystemColors.WindowTextBrush)
+              SystemColors.GrayTextBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush)
         : IsLight ? White : Black;
 
     private static Brush Solid(string color)
@@ -91,7 +92,7 @@ public sealed class TraceView : FrameworkElement
     /// <summary>A curve was clicked; the argument is its number.</summary>
     public event EventHandler<int>? CurveClicked;
 
-    /// <summary>A mark in the track of the messages was clicked; the argument is the row.</summary>
+    /// <summary>A mark in the track of the messages, or the bookmark of a message, was clicked; the argument is the row.</summary>
     public event EventHandler<int>? MessageClicked;
 
     /// <summary>The whole log with some space on both sides.</summary>
@@ -112,12 +113,21 @@ public sealed class TraceView : FrameworkElement
             _earlier.Clear();
             PlaceCursors();
         }
-        Refresh();
+        SetBookmarks(_bookmarks.Select(b => b.Bookmark).ToList()); // their places depend on the messages
     }
 
     public void SetCurves(IReadOnlyList<TraceCurve> curves, IReadOnlyList<Pen> pens, int selected)
     {
         (_curves, _pens, Selected) = (curves, pens, selected);
+        InvalidateMeasure();
+        Refresh();
+    }
+
+    private List<(long Time, Bookmark Bookmark)> _bookmarks = []; // in the order of time
+
+    public void SetBookmarks(IReadOnlyList<Bookmark> bookmarks)
+    {
+        _bookmarks = bookmarks.Select(b => (_data.TimeOf(b), b)).OrderBy(b => b.Item1).ToList();
         InvalidateMeasure();
         Refresh();
     }
@@ -263,9 +273,11 @@ public sealed class TraceView : FrameworkElement
     {
         int bits = _curves.Count(c => c.Signal.IsBit), values = _curves.Count - bits;
         int plots = InTracks ? Math.Max(values, 1) : 1;
-        double height = Top + plots * (MinPlotHeight + Gap) + bits * (BitHeight + Gap) + MessageHeight + AxisHeight;
+        double height = Top + plots * (MinPlotHeight + Gap) + bits * (BitHeight + Gap) + MessageHeight + MarkedHeight + AxisHeight;
         return new Size(double.IsInfinity(available.Width) ? 400 : available.Width, height);
     }
+
+    private double MarkedHeight => _bookmarks.Count > 0 ? BookmarkHeight : 0;
 
     protected override Size ArrangeOverride(Size size) => size;
 
@@ -275,7 +287,7 @@ public sealed class TraceView : FrameworkElement
         var bits   = Enumerable.Range(0, _curves.Count).Where(i => _curves[i].Signal.IsBit).ToList();
         var plots  = InTracks && values.Count > 0 ? values.Select(i => new List<int> { i }).ToList() : [values];
 
-        double free = ActualHeight - Top - AxisHeight - MessageHeight - bits.Count * (BitHeight + Gap);
+        double free = ActualHeight - Top - AxisHeight - MessageHeight - MarkedHeight - bits.Count * (BitHeight + Gap);
         double height = Math.Max(MinPlotHeight, free / plots.Count - Gap);
         double y = Top;
         _lanes = [];
@@ -290,6 +302,7 @@ public sealed class TraceView : FrameworkElement
             y += BitHeight + Gap;
         }
         _messages = new Rect(Left, y, PlotWidth, MessageHeight);
+        _marked   = new Rect(Left, _messages.Bottom, PlotWidth, MarkedHeight);
     }
 
     private double PlotWidth => Math.Max(10, ActualWidth - Left - Right);
@@ -303,6 +316,7 @@ public sealed class TraceView : FrameworkElement
 
     internal double PositionOf(long time) => X(time);
     internal Rect MessageTrack => _messages;
+    internal Rect BookmarkTrack => _marked;
     internal Rect Diagram => _lanes[0].Area;
     internal IReadOnlyList<(Rect Area, int Curve)> Legend => _legend;
 
@@ -315,10 +329,11 @@ public sealed class TraceView : FrameworkElement
         _legend = [];
         dc.DrawRectangle(look.Frame, null, new Rect(RenderSize));
         foreach (var lane in _lanes) dc.DrawRectangle(look.Plot, null, lane.Area);
-        dc.DrawRectangle(look.Plot, null, _messages);
+        dc.DrawRectangle(look.Plot, null, Rect.Union(_messages, _marked));
         DrawTimeAxis(dc, look);
         foreach (var lane in _lanes) DrawLane(dc, look, lane);
         DrawMessages(dc, look);
+        DrawBookmarks(dc, look);
         DrawCursors();
     }
 
@@ -326,7 +341,7 @@ public sealed class TraceView : FrameworkElement
 
     private void DrawTimeAxis(DrawingContext dc, Look look)
     {
-        double bottom = _messages.Bottom;
+        double bottom = _marked.Bottom;
         var grid = GridPen(look);
         var tick = new Pen(look.Text, 1);
         long step = TraceScale.TimeStep(To - From, Math.Max(1, (int)(PlotWidth / 95)));
@@ -542,6 +557,49 @@ public sealed class TraceView : FrameworkElement
         dc.Pop();
     }
 
+    /// <summary>A star with the comment beside it, and a line through everything above.</summary>
+    private void DrawBookmarks(DrawingContext dc, Look look)
+    {
+        if (_bookmarks.Count == 0) return;
+        var title = Text("Lesezeichen", look.Text);
+        dc.DrawText(title, new Point(Left - 9 - title.Width, _marked.Top + 2));
+        dc.PushClip(new RectangleGeometry(new Rect(new Point(Left, Top), _marked.BottomRight)));
+        var pen = new Pen(look.Star, 1);
+        var visible = _bookmarks.Where(b => b.Time >= From && b.Time <= To).ToList();
+        for (int i = 0; i < visible.Count; i++)
+        {
+            double x = Math.Floor(X(visible[i].Time)) + 0.5, y = _marked.Top + _marked.Height / 2;
+            dc.DrawLine(pen, new Point(x, Top), new Point(x, y));
+            dc.DrawGeometry(look.Star, null, Star(x, y));
+
+            double end = i + 1 < visible.Count ? X(visible[i + 1].Time) - StarSize : _marked.Right;
+            if (visible[i].Bookmark.Comment == "" || end - x < 40) continue;
+            var comment = Text(visible[i].Bookmark.Comment, look.Text);
+            comment.MaxTextWidth = end - x - StarSize - 4;
+            comment.MaxLineCount = 1;
+            comment.Trimming = TextTrimming.CharacterEllipsis;
+            dc.DrawText(comment, new Point(x + StarSize + 2, _marked.Top + 2));
+        }
+        dc.Pop();
+    }
+
+    private const double StarSize = 7;
+
+    private static StreamGeometry Star(double x, double y)
+    {
+        var points = Enumerable.Range(0, 10).Select(i =>
+        {
+            var (sin, cos) = Math.SinCos(i * Math.PI / 5);
+            double size = i % 2 == 0 ? StarSize : StarSize * 0.45;
+            return new Point(x + size * sin, y - size * cos);
+        }).ToList();
+        var star = new StreamGeometry();
+        using var context = star.Open();
+        context.BeginFigure(points[0], true, true);
+        context.PolyLineTo(points[1..], false, false);
+        return star;
+    }
+
     /// <summary>One mark for all messages that are closer together than the distance in pixels.</summary>
     private void DrawMarks(bool onlyErrors, double distance, Action<double> draw)
     {
@@ -568,7 +626,7 @@ public sealed class TraceView : FrameworkElement
         {
             if (time < From || time > To) return;
             double x = Math.Round(X(time)) + 0.5;
-            dc.DrawLine(pen, new Point(x, Top), new Point(x, _messages.Bottom));
+            dc.DrawLine(pen, new Point(x, Top), new Point(x, _marked.Bottom));
             DrawLabel(Text(name, look.Plot, bold: true), look.Text, x, _messages.Bottom - 17, onLeft);
 
             // Value of the selected curve, beside the curve
@@ -659,6 +717,40 @@ public sealed class TraceView : FrameworkElement
         if (_drag == Drag.None) _drag = Drag.View;
     }
 
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private const double NearDistance = 7;
+    private long Near => (long)(NearDistance / PlotWidth * (To - From));
+
+    /// <summary>The bookmark whose star lies at a place, or null.</summary>
+    internal Bookmark? BookmarkAt(Point at) =>
+        at.X >= Left && _marked.Height > 0 && at.Y >= _marked.Top && at.Y <= _marked.Bottom ? BookmarkNear(TimeAt(at.X)) : null;
+
+    private Bookmark? BookmarkNear(long time) =>
+        _bookmarks.Where(b => Math.Abs(b.Time - time) <= Near).OrderBy(b => Math.Abs(b.Time - time)).FirstOrDefault().Bookmark;
+
+    /// <summary>The bookmark at a time, or a new one for it that is not in the list yet.</summary>
+    public Bookmark FindBookmark(long time) => BookmarkNear(time) ?? _data.BookmarkAt(time, Near);
+
+    /// <summary>Time below the mouse; without a place, or outside the diagram, that of the cursor t1.</summary>
+    internal long TimeFor(Point at) => at.X < Left || at.X > Left + PlotWidth ? Cursor1
+        : BookmarkAt(at) is { } bookmark ? _data.TimeOf(bookmark) : Snap(TimeAt(at.X));
+
+    private readonly ToolTip _tip = new() { Placement = System.Windows.Controls.Primitives.PlacementMode.Mouse };
+
+    internal string Tip => _tip.IsOpen ? (string)_tip.Content : "";
+
+    /// <summary>Shows the time and the whole comment of the bookmark at a place.</summary>
+    internal void ShowTip(Point at)
+    {
+        var bookmark = BookmarkAt(at);
+        if (bookmark is not null)
+            _tip.Content = $"{LogEntry.FormatAdded(new DateTime(_data.TimeOf(bookmark)), true)}\n{bookmark.Comment}".TrimEnd();
+        _tip.IsOpen = bookmark is not null;
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e) => _tip.IsOpen = false;
+
     private Drag CursorNear(double x)
     {
         double first = Math.Abs(X(Cursor1) - x), second = Math.Abs(X(Cursor2) - x);
@@ -669,12 +761,17 @@ public sealed class TraceView : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var at = e.GetPosition(this);
-        if (_drag == Drag.None) Cursor = CursorAt(at);
-        else DragTo(at);
+        if (_drag != Drag.None)
+        {
+            DragTo(at);
+            return;
+        }
+        Cursor = CursorAt(at);
+        ShowTip(at);
     }
 
     internal Cursor? CursorAt(Point at) => _data.End == 0 ? null
-        : _legend.Exists(l => l.Area.Contains(at)) ? Cursors.Hand
+        : _legend.Exists(l => l.Area.Contains(at)) || BookmarkAt(at) is not null ? Cursors.Hand
         : CursorNear(at.X) != Drag.None ? Cursors.SizeWE : null;
 
     internal void DragTo(Point at)
@@ -716,6 +813,13 @@ public sealed class TraceView : FrameworkElement
             return;
         }
         long time = TimeAt(at.X), near = (long)(6 / PlotWidth * (To - From));
+        if (BookmarkAt(at) is { } bookmark)
+        {
+            long place = _data.TimeOf(bookmark);
+            SetCursors(place, Cursor2);
+            if (_data.NearestMessage(place, TimeSpan.TicksPerMillisecond) is { } marked) MessageClicked?.Invoke(this, marked);
+            return;
+        }
         if (at.Y >= _messages.Top && at.Y <= _messages.Bottom && _data.NearestMessage(time, near) is { } row)
         {
             SetCursors(_data.TimeOf(row), Cursor2);
