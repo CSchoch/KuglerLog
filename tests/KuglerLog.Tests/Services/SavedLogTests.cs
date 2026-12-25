@@ -1,0 +1,183 @@
+using System.IO;
+using System.Text;
+using KuglerLog.Models;
+using KuglerLog.Services;
+using KuglerLog.Tests.Support;
+using Xunit;
+
+namespace KuglerLog.Tests.Services;
+
+public sealed class SavedLogTests : IDisposable
+{
+    private static readonly DateTime Time = new(2026, 12, 24, 10, 0, 0, 5);
+    private static readonly EntryFilter Everything = new(true, true, true, true, "", SearchScope.All);
+    private static CancellationToken None => TestContext.Current.CancellationToken;
+
+    private readonly TempFolder _folder = new();
+    public void Dispose() => _folder.Dispose();
+
+    private static LogEntry Entry(int second, string text, string data = "", EntryType type = EntryType.Controller,
+                                  int dataType = 0, byte[]? bytes = null) =>
+        LogEntry.Create(Time.AddSeconds(second), type.HasFlag(EntryType.App) ? DateTime.MinValue : Time.AddSeconds(second - 1),
+                        text, data, data == "" ? 2 : 3, type, true, dataType, bytes);
+
+    private string Write(string name, params LogEntry[] entries)
+    {
+        string path = _folder.File(name);
+        Assert.True(new CsvExportService { LogFilePath = path }.Write(entries));
+        return path;
+    }
+
+    private static string[] Texts(SavedLog log) => Enumerable.Range(0, log.Count).Select(i => log.Read(i).Text).ToArray();
+
+    [Fact]
+    public async Task Entries_come_back_as_they_were_recorded()
+    {
+        string path = Write("Log.txt",
+            Entry(1, "Start; \"Wiegen\" ü"),
+            Entry(2, "Daten", "r_X: 1.5\r\nstr_Y: a;b\r\n", dataType: 7, bytes: [0, 0x48, 3, 0, 0]),
+            Entry(3, "Verbindung getrennt", type: EntryType.App | EntryType.Error));
+        using var log = await SavedLog.OpenAsync([path], None);
+
+        Assert.Equal(3, log.Count);
+        Assert.Empty(log.Errors);
+        Assert.Equal("Log.txt", log.FileName(0));
+        var first = log.Read(0);
+        Assert.Equal("Start; \"Wiegen\" ü", first.Text);
+        Assert.Equal("24.12.2026 10:00:01:005", first.AddedFormatted);
+        Assert.Equal("24.12.2026 10:00:00:005", first.DeviceTimeFormatted);
+        Assert.Equal(EntryType.Controller, first.EntryType);
+        Assert.False(first.HasData);
+
+        var data = log.Read(1);
+        Assert.Equal("r_X: 1.5\r\nstr_Y: a;b\r\n", data.Data);
+        Assert.Equal(7, data.DataType);
+        Assert.Equal([0, 0x48, 3], data.DataBytes.ToArray());
+
+        Assert.Equal(EntryType.App | EntryType.Error, log.Read(2).EntryType);
+        Assert.Equal(EntryType.App | EntryType.Error, log.TypeOf(2));
+        Assert.Equal("", log.Read(2).DeviceTimeFormatted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delphi_log_in_utf16_is_read(bool withByteOrderMark)
+    {
+        string path = _folder.File("Log.txt");
+        File.WriteAllText(path, "24.12.2026 10:00:00:000;09:59:59:000;Tür zu;r_X: 1\r\n24.12.2026 10:00:01:000;;Ende\r\n",
+                          new UnicodeEncoding(false, withByteOrderMark));
+        using var log = await SavedLog.OpenAsync([path], None);
+        Assert.Equal(["Tür zu", "Ende"], Texts(log));
+        Assert.Equal("09:59:59:000", log.Read(0).DeviceTimeFormatted);
+        Assert.Equal("r_X: 1\r\n", log.Read(0).Data);
+    }
+
+    [Fact]
+    public async Task Changed_and_damaged_lines_are_shown_as_text()
+    {
+        string path = _folder.File("Log.txt",
+            "Notiz oben\n\n# Kommentar\n24.12.2026 10:00:00:000;;A\n    # Rohdaten Typ 1: ABC\nNotiz\n24.12.2026 10:0");
+        using var log = await SavedLog.OpenAsync([path], None);
+        Assert.Equal(["Notiz oben", "A", "Notiz", "24.12.2026 10:0"], Texts(log));
+        Assert.Equal(log.Read(1).Added, log.Read(2).Added);
+        Assert.True(log.Read(1).DataBytes.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Several_files_are_one_log_in_the_order_of_time()
+    {
+        string a = Write("A.txt", Entry(1, "a1"), Entry(4, "a4"), Entry(5, "a5"));
+        string b = Write("B.txt", Entry(2, "b2"), Entry(3, "b3"), Entry(6, "b6"));
+        string c = Write("C.txt", Entry(0, "c0"));
+        using var log = await SavedLog.OpenAsync([a, b, c], None);
+        Assert.Equal(["c0", "a1", "b2", "b3", "a4", "a5", "b6"], Texts(log));
+        Assert.Equal("B.txt", log.FileName(2));
+        Assert.Equal(3, log.Sources.Count);
+    }
+
+    [Fact]
+    public async Task Daily_files_belong_to_the_same_source()
+    {
+        string[] paths = [Write("Log.txt", Entry(9, "x")), Write("Log_2026-12-23.txt", Entry(1, "y")),
+                          Write("Log_2026-12-23_2.txt", Entry(2, "z")), Write("Log_3.txt", Entry(0, "w"))];
+        using var log = await SavedLog.OpenAsync(paths, None);
+        Assert.Single(log.Sources);
+    }
+
+    [Fact]
+    public async Task File_that_cannot_be_opened_does_not_stop_the_others()
+    {
+        string good = Write("Log.txt", Entry(1, "x"));
+        using var log = await SavedLog.OpenAsync([_folder.File("fehlt.txt"), good], None);
+        Assert.Equal(["fehlt.txt: Datei oder Ordner nicht gefunden"], log.Errors);
+        Assert.Equal([good], log.Files);
+        Assert.Equal(["x"], Texts(log));
+    }
+
+    [Fact]
+    public async Task Opening_can_be_cancelled()
+    {
+        string path = Write("Log.txt", Entry(1, "x"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SavedLog.OpenAsync([path], new CancellationToken(true)));
+        File.Delete(path); // not open any more
+    }
+
+    [Fact]
+    public async Task Recording_goes_on_while_the_file_is_open()
+    {
+        var csv = new CsvExportService { LogFilePath = _folder.File("Log.txt") };
+        csv.Write([Entry(1, "alt")]);
+        using var log = await SavedLog.OpenAsync([csv.LogFilePath], None);
+        Assert.True(csv.Write([Entry(2, "neu")]), csv.LastError);
+        Assert.Equal(["alt"], Texts(log));
+        File.Move(csv.LogFilePath, _folder.File("Log_2026-12-24.txt")); // next day
+        Assert.Equal(["alt"], Texts(log));
+    }
+
+    [Fact]
+    public async Task Entry_longer_than_the_reading_buffers_is_complete()
+    {
+        string text = new('x', 1_500_000);
+        string path = _folder.File("Log.txt", $"24.12.2026 10:00:00:000;;{text}\r\n24.12.2026 10:00:01:000;;Ende\r\n");
+        using var log = await SavedLog.OpenAsync([path], None);
+        Assert.Equal([text, "Ende"], Texts(log));
+    }
+
+    [Fact]
+    public async Task Unreadable_entry_says_why()
+    {
+        string path = Write("Log.txt", Entry(1, "x"));
+        var log = await SavedLog.OpenAsync([path], None);
+        log.Dispose();
+        Assert.StartsWith("Eintrag kann nicht gelesen werden", log.Read(0).Text);
+    }
+
+    [Fact]
+    public async Task File_that_was_shortened_gives_what_is_left()
+    {
+        string path = Write("Log.txt", Entry(1, "weg"));
+        using var log = await SavedLog.OpenAsync([path], None);
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) file.SetLength(0);
+        Assert.Equal("", log.Read(0).Text);
+    }
+
+    [Fact]
+    public async Task Filter_finds_rows_in_all_parts()
+    {
+        var entries = Enumerable.Range(0, 60_000).Select(i => Entry(i, $"Nr. {i}", type: i % 2 == 0 ? EntryType.Controller : EntryType.App));
+        string path = Write("Log.txt", entries.ToArray());
+        using var log = await SavedLog.OpenAsync([path], None);
+
+        Assert.Null(await log.FilterAsync(Everything, None));
+        int[]? first = await log.FilterAsync(Everything with { Search = "Nr. 0" }, None);
+        Assert.Equal([0], first!);
+        int[]? last = await log.FilterAsync(Everything with { Search = "59999" }, None);
+        Assert.Equal([59_999], last!);
+        var onlyApp = await log.FilterAsync(Everything with { Controller = false }, None);
+        Assert.Equal(30_000, onlyApp!.Length);
+        Assert.Equal(onlyApp.Order(), onlyApp);
+        int[]? byTime = await log.FilterAsync(Everything with { Controller = false, Search = "10:00:01" }, None);
+        Assert.Equal([1], byTime!);
+    }
+}

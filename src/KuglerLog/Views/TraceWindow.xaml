@@ -1,0 +1,105 @@
+<Window x:Class="KuglerLog.Views.TraceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Kugler Log – Kurven"
+        Width="1000" Height="620" MinWidth="560" MinHeight="320"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+            <ToggleButton x:Name="btSignals" Content="_Signale…" Style="{StaticResource BarButton}" Margin="6,4,0,4"/>
+            <RadioButton x:Name="rbSeparate" Content="_Getrennt" IsChecked="True" Checked="Layout_Checked"
+                         VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Jedes Signal mit eigener Skala"/>
+            <RadioButton x:Name="rbOverlay" Content="Ü_bereinander" Checked="Layout_Checked"
+                         VerticalAlignment="Center" Margin="10,0,8,0" ToolTip="Alle Signale in einem Diagramm mit gemeinsamer Skala"/>
+            <Button Content="_Alles zeigen" Style="{StaticResource BarButton}" Click="BtAll_Click"
+                    ToolTip="Den ganzen Zeitraum zeigen (Pos1)"/>
+            <Button x:Name="btCursors" Content="_Cursor holen" Style="{StaticResource BarButton}" Click="BtCursors_Click"
+                    ToolTip="Beide Cursor in den sichtbaren Bereich setzen"/>
+            <Button x:Name="btSave" Content="Speiche_rn…" Style="{StaticResource BarButton}" Click="BtSave_Click" IsEnabled="False"
+                    ToolTip="Als Bild oder als Tabelle für Excel speichern"/>
+        </WrapPanel>
+
+        <Popup x:Name="signalList" PlacementTarget="{Binding ElementName=btSignals}" Placement="Bottom" StaysOpen="False"
+               IsOpen="{Binding IsChecked, ElementName=btSignals}" Opened="SignalList_Opened" Closed="SignalList_Closed"
+               KeyDown="SignalList_KeyDown">
+            <Border Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="6">
+                <DockPanel Width="320" Height="360">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Label Content="S_uchen:" Target="{Binding ElementName=tbSignal}"/>
+                        <TextBox x:Name="tbSignal" Style="{StaticResource InputBox}" TextChanged="TbSignal_TextChanged"/>
+                    </DockPanel>
+                    <ListBox x:Name="lbSignals" AutomationProperties.Name="Signale" BorderThickness="0"
+                             PreviewKeyDown="LbSignals_PreviewKeyDown">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsSelected}" Focusable="False">
+                                    <TextBlock Text="{Binding LabelWithCount}"/>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Popup>
+
+        <DockPanel x:Name="picture" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+            <Border DockPanel.Dock="Bottom" Padding="10,5" BorderThickness="0,1,0,0"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                <TextBlock x:Name="tbCursors" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+            </Border>
+
+            <Border DockPanel.Dock="Right" Width="230" BorderThickness="1,0,0,0"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="lbValues" AutomationProperties.Name="Werte an den Cursorn" Margin="8,4" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,4,0,8" TextElement.Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="22"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition/>
+                                        <RowDefinition/>
+                                        <RowDefinition/>
+                                        <RowDefinition/>
+                                    </Grid.RowDefinitions>
+                                    <Line X1="0" X2="16" Y1="8" Y2="8" Stroke="{Binding Pen.Brush}" StrokeThickness="2"
+                                          StrokeDashArray="{Binding Pen.DashStyle.Dashes}"/>
+                                    <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Label}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="T1"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding First}"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="T2"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding Second}"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="Δ"
+                                               Visibility="{Binding HasDifference, Converter={StaticResource BoolToVisConverter}}"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding Difference}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+
+            <Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <local:TraceView x:Name="view" xmlns:local="clr-namespace:KuglerLog.Views"
+                                     AutomationProperties.Name="Kurven"
+                                     AutomationProperties.HelpText="Pfeiltasten verschieben, Plus und Minus zoomen, Strg und Pfeiltasten bewegen den Cursor T1, mit Umschalt den Cursor T2"/>
+                </ScrollViewer>
+                <TextBlock x:Name="tbHint" Text="Werte werden gelesen…" TextWrapping="Wrap" Margin="80,20" IsHitTestVisible="False"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+            </Grid>
+        </DockPanel>
+    </DockPanel>
+</Window>
