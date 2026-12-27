@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         _columns = new LogListColumns(lvLog, colText, vm.Columns, () => Task.FromResult(vm.FieldNames));
         _columns.FilterCompleted += () => _ = vm.ApplyFilterAsync();
         _columns.LeftFilter      += FocusEntries;
+        _columns.StarClicked     += EditBookmark;
 
         _jumpTimeout.Tick += (_, _) => JumpTo("");
 
@@ -239,6 +240,11 @@ public partial class MainWindow : Window
             tbSearch.SelectAll();
             e.Handled = true;
         }
+        else if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            EditBookmark();
+            e.Handled = true;
+        }
         else if (e.Key == Key.F3)
         {
             GoToMatch(forward: Keyboard.Modifiers != ModifierKeys.Shift);
@@ -362,7 +368,12 @@ public partial class MainWindow : Window
 
     private void LvLog_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (!LogListColumns.IsInHeader(e.OriginalSource)) miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
+        miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+        bool isMarked = lvLog.SelectedItem is LogEntry entry && _vm.Marks.Find(entry) is not null;
+        miBookmark.IsEnabled        = lvLog.SelectedItem is not null;
+        miBookmark.Header           = isMarked ? "Lesezeichen bearbeiten…" : "Lesezeichen setzen…";
+        miDeleteBookmark.Visibility = isMarked ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void MiFilterValue_Click(object sender, RoutedEventArgs e) => _columns.FilterByValue();
@@ -392,6 +403,71 @@ public partial class MainWindow : Window
         lvLog.SelectedIndex = index;
         lvLog.ScrollIntoView(lvLog.SelectedItem);
         Stop(); // also if the entry was selected already
+    }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private BookmarkListWindow? _bookmarkWindow;
+    private SavedLogWindow? _bookmarkLog; // shows entries that are not in the list any more
+    private string _bookmarkLogPath = "";
+
+    private void EditBookmark()
+    {
+        if (bookmarkEditor.IsOpen) return;
+        if (lvLog.SelectedItem is not LogEntry entry) _vm.StatusText = "Zuerst einen Eintrag auswählen.";
+        else if (entry.RawBytes is not null) _vm.StatusText = "Kein Lesezeichen möglich, denn Rohdaten stehen nicht in der Protokolldatei.";
+        else
+        {
+            Stop(); // the list must not move below the editor
+            _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, Bookmark.For(entry));
+        }
+    }
+
+    private void MiBookmark_Click(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, EditBookmark); // the closing menu would close it again
+
+    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (lvLog.SelectedItem is LogEntry entry && _vm.Bookmarks.Remove(Bookmark.For(entry)) is not "" and var error)
+            _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, Bookmark.For(entry), error);
+    }
+
+    // Later, because the closing window itself moves the focus
+    private void BookmarkEditor_Closed(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusListIfFree);
+
+    private void MiBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        if (_bookmarkWindow is null)
+        {
+            _bookmarkWindow = new BookmarkListWindow(_vm, showFiles: false) { Owner = this };
+            _bookmarkWindow.Closed += (_, _) => _bookmarkWindow = null;
+            _bookmarkWindow.Chosen += GoTo;
+            _bookmarkWindow.Show();
+        }
+        _bookmarkWindow.Activate();
+    }
+
+    /// <summary>Shows the entry of a bookmark in the list, or in its log file if it has left the list.</summary>
+    private void GoTo(Bookmark bookmark)
+    {
+        if (_vm.FindEntry(bookmark) is { } entry) SelectEntry(entry);
+        else if (_vm.FindLogFile(bookmark) is not { } path) _vm.StatusText = "Die Protokolldatei mit diesem Eintrag ist nicht mehr vorhanden.";
+        else
+        {
+            // Opened again if the entry was written after opening
+            if (_bookmarkLog is null || _bookmarkLogPath != path || !_bookmarkLog.Contains(bookmark))
+            {
+                var window = _bookmarkLog = new SavedLogWindow([path]);
+                _bookmarkLogPath = path;
+                window.Closed += (_, _) =>
+                {
+                    if (_bookmarkLog == window) _bookmarkLog = null;
+                };
+                window.Show();
+            }
+            _bookmarkLog.Activate();
+            _ = _bookmarkLog.GoToAsync(bookmark);
+        }
     }
 
     // ── Data window: double-click, Enter or the link in the "Daten" column ───

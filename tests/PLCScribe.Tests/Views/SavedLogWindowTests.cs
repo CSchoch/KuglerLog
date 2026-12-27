@@ -133,7 +133,7 @@ public sealed class SavedLogWindowTests : IDisposable
         Assert.True(window.miFilterValue.IsEnabled);
         Ui.AnnounceMenu(window.lvLog); // below the entries
         Assert.False(window.miFilterValue.IsEnabled);
-        Assert.True(window.Columns.PrepareFilter(window.lvLog.Items[0], 5));
+        Assert.True(window.Columns.PrepareFilter(window.lvLog.Items[0], 40));
         Ui.Click(window.miFilterValue);
         await Wait.Until(() => vm.StatusText == "2 von 110 Einträgen", "same second");
         vm.Columns.Clear();
@@ -264,9 +264,9 @@ public sealed class SavedLogWindowTests : IDisposable
         // A bookmark is in the file at once and still there when the curves are opened again
         trace.btSignals.IsChecked = false;
         Ui.Click(trace.btBookmark);
-        trace.tbComment.Text = "Ventil";
-        Ui.Click(trace.btSaveBookmark);
-        Assert.EndsWith(";Ventil", File.ReadLines(vm.Bookmarks!.All[0].File).Last());
+        trace.bookmarkEditor.tbComment.Text = "Ventil";
+        Ui.Click(trace.bookmarkEditor.btSave);
+        Assert.EndsWith(";Ventil", File.ReadLines(vm.Bookmarks.All[0].File).Last());
 
         trace.Close();
         Ui.Click(window.btTrace);
@@ -274,6 +274,78 @@ public sealed class SavedLogWindowTests : IDisposable
         await Window<TraceWindow>().FirstRead;
         await Ui.Idle();
         Assert.Equal(20, Window<TraceWindow>().view.BookmarkTrack.Height);
+    });
+
+    [Fact]
+    public Task Bookmarks_can_be_set_listed_and_filtered() => Test([Write("A.txt", 20), Write("B.txt", 20)], async (window, vm) =>
+    {
+        BookmarkStar Star(int index) => Ui.Find<BookmarkStar>(window.lvLog.ItemContainerGenerator.ContainerFromIndex(index));
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.False(window.miBookmark.IsEnabled);
+        Ui.WithCtrl(() => Ui.Press(window.lvLog, Key.B)); // nothing selected
+        Assert.False(window.bookmarkEditor.IsOpen);
+
+        // The entries of both files have the same times
+        Assert.Equal(["A.txt", "B.txt"], new[] { 4, 5 }.Select(i => ((SavedLogRow)window.lvLog.Items[i]!).File).Order());
+        Ui.Click(Star(4));
+        window.bookmarkEditor.tbComment.Text = "Ventil";
+        Ui.Click(window.bookmarkEditor.btSave);
+        await Ui.Idle();
+        Assert.True(Star(4).HasBookmark);
+        Assert.False(Star(5).HasBookmark);
+        Assert.True(window.lvLog.IsKeyboardFocusWithin);
+
+        window.lvLog.SelectedIndex = 10;
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Ui.Click(window.miBookmark);
+        await Ui.Idle();
+        Ui.Click(window.bookmarkEditor.btSave);
+
+        Ui.Click(window.btBookmarks);
+        Ui.Click(window.btBookmarks);
+        var list = Window<BookmarkListWindow>();
+        var rows = (BookmarkListViewModel)list.DataContext;
+        await rows.Loaded;
+        Assert.Contains(list.colFile, ((GridView)list.lvBookmarks.View).Columns);
+        Assert.Equal([((SavedLogRow)window.lvLog.Items[4]!).File, ((SavedLogRow)window.lvLog.Items[10]!).File], rows.Rows.Select(r => r.File));
+        rows.Selected = rows.Rows[0];
+        Ui.Click(list.btGoTo);
+        Assert.Equal(4, window.lvLog.SelectedIndex);
+        list.Close();
+
+        window.cbOnlyBookmarks.IsChecked = true;
+        await Wait.Until(() => vm.StatusText == "4 von 40 Einträgen", "filter"); // the time is the same in both files
+        window.lvLog.SelectedItem = window.lvLog.Items.Cast<SavedLogRow>().Single(r => vm.Marks.Find(r.Entry, r.Path) is { Comment: "Ventil" });
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.Equal("Lesezeichen bearbeiten…", window.miBookmark.Header);
+        Ui.Click(window.miDeleteBookmark);
+        await Wait.Until(() => vm.StatusText == "2 von 40 Einträgen", "deleted");
+        window.btResetFilter.Command.Execute(null);
+        await Wait.Until(() => vm.StatusText == "40 Einträge", "reset");
+        Assert.False(window.cbOnlyBookmarks.IsChecked);
+
+        // Without an entry of its own, a bookmark leads to the visible one before it
+        vm.Columns["Text"].FilterText = "Nr. 3";
+        await Wait.Until(() => vm.StatusText == "2 von 40 Einträgen", "text");
+        string file = vm.Log!.Files[0];
+        Assert.Equal(1, vm.IndexOf(new Bookmark(Start.AddSeconds(7.5), Start, "", file)));
+        Assert.Equal(-1, vm.IndexOf(new Bookmark(Start.AddSeconds(1.5), Start, "", file)));
+        Assert.Equal(-1, vm.IndexOf(new Bookmark(Start.AddSeconds(-1), Start, "", file)));
+        Assert.Equal(-1, vm.IndexOf(new Bookmark(Start.AddSeconds(5), Start.AddSeconds(5), "", file))); // hidden
+    });
+
+    [Fact]
+    public Task Bookmark_that_cannot_be_deleted_opens_the_editor() => Test([Write("Log.txt", 3)], (window, vm) =>
+    {
+        window.lvLog.SelectedIndex = 1;
+        var row = (SavedLogRow)window.lvLog.SelectedItem;
+        Assert.Equal("", vm.Bookmarks.Set(Bookmark.For(row.Entry, row.Path)));
+        File.SetAttributes(row.Path, FileAttributes.ReadOnly);
+        try { Ui.Click(window.miDeleteBookmark); }
+        finally { File.SetAttributes(row.Path, FileAttributes.Normal); }
+        Assert.True(window.bookmarkEditor.IsOpen);
+        Assert.StartsWith("Nicht gespeichert", window.bookmarkEditor.tbError.Text);
+        return Task.CompletedTask;
     });
 
     [Fact]

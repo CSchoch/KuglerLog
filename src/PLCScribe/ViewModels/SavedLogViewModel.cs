@@ -10,10 +10,11 @@ using PLCScribe.Services;
 namespace PLCScribe.ViewModels;
 
 /// <summary>One line in the list of a saved log. The same line can be read again as a new object.</summary>
-public sealed class SavedLogRow(int row, string file, LogEntry entry) : IEquatable<SavedLogRow>
+public sealed class SavedLogRow(int row, string path, LogEntry entry) : IEquatable<SavedLogRow>
 {
     public int Row => row;
-    public string File => file;
+    public string Path => path;
+    public string File => System.IO.Path.GetFileName(path);
     public LogEntry Entry => entry;
 
     public string AddedFormatted => entry.AddedFormatted;
@@ -29,7 +30,7 @@ public sealed class SavedLogRow(int row, string file, LogEntry entry) : IEquatab
 }
 
 /// <summary>One or several opened log files with search and filter.</summary>
-public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
+public sealed partial class SavedLogViewModel : ObservableObject, IBookmarkSource, IDisposable
 {
     private static readonly CultureInfo German = CultureInfo.GetCultureInfo("de-DE");
 
@@ -46,6 +47,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasBinary;
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
+    [ObservableProperty] private bool _onlyBookmarks;
 
     public ColumnFilters Columns { get; } = new();
 
@@ -64,13 +66,22 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
 
     public SavedLog? Log { get; private set; }
 
-    /// <summary>Bookmarks in the opened files; null until they are open.</summary>
-    public BookmarkList? Bookmarks { get; private set; }
+    /// <summary>Bookmarks in the opened files; empty until they are open.</summary>
+    public BookmarkList Bookmarks { get; } = new(SaveBookmark);
+
+    /// <summary>The bookmarks for the stars in the list and for the filter.</summary>
+    [ObservableProperty] private BookmarkSet _marks = new([]);
 
     public SavedLogViewModel()
     {
         _searchDelay.Tick += (_, _) => _ = ApplyFilterAsync();
         Columns.Changed   += FilterSoon;
+        Bookmarks.Changed += (_, _) =>
+        {
+            Marks = new BookmarkSet(Bookmarks.All);
+            if (OnlyBookmarks) _ = ApplyFilterAsync();
+        };
+        BookmarkList.Saved += OnSavedElsewhere;
     }
 
     public async Task OpenAsync(IReadOnlyList<string> paths)
@@ -85,7 +96,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
             return;
         }
         Log       = log;
-        Bookmarks = new BookmarkList(SaveBookmark, log.Bookmarks);
+        Bookmarks.Load(log.Bookmarks);
         ErrorText = log.Errors.Count == 0 ? "" : "Nicht geöffnet: " + string.Join("; ", log.Errors);
         IsOpen    = log.Files.Count > 0;
         HasBinary = log.HasBinary;
@@ -105,11 +116,13 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
     partial void OnFilterBinaryChanged(bool value)       => _ = ApplyFilterAsync();
     partial void OnFilterAppChanged(bool value)          => _ = ApplyFilterAsync();
     partial void OnFilterErrorChanged(bool value)        => _ = ApplyFilterAsync();
+    partial void OnOnlyBookmarksChanged(bool value)      => _ = ApplyFilterAsync();
 
     [RelayCommand(CanExecute = nameof(IsFiltered))]
     private Task ResetFilterAsync()
     {
         FilterController = FilterApp = FilterError = true;
+        OnlyBookmarks = false;
         SearchText = "";
         Columns.Clear();
         return ApplyFilterAsync();
@@ -154,9 +167,10 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         var token  = _filterRun.Token;
         Columns.ShowErrors();
         var columns = Columns.Active;
-        IsFiltered  = SearchText != "" || columns.Count > 0 || Columns.ErrorText != "" || !(FilterController && FilterApp && FilterError);
+        IsFiltered  = SearchText != "" || columns.Count > 0 || Columns.ErrorText != "" || OnlyBookmarks || !(FilterController && FilterApp && FilterError);
 
-        var matching = new EntryFilter(FilterController, FilterBinary || !HasBinary, FilterApp, FilterError, SearchText, columns);
+        var matching = new EntryFilter(FilterController, FilterBinary || !HasBinary, FilterApp, FilterError, SearchText, columns)
+            { Marked = OnlyBookmarks ? Marks : null };
         bool marks   = !OnlyMatches && SearchText != "";
         string mark  = SearchText != "" ? SearchText : Columns.SearchedText;
         if (matching.NeedsText) StatusText = "Sucht…";
@@ -184,13 +198,42 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         if (matches is not null) StatusText += $", {matches.Length.ToString("N0", German)} Treffer";
     }
 
+    public IReadOnlyList<string?> FindTexts(IReadOnlyList<Bookmark> bookmarks) =>
+        Log is { } log ? log.FindRows(bookmarks).Select(row => row < 0 ? null : log.Read(row).Text).ToList() : new string?[bookmarks.Count];
+
+    /// <summary>Follows a change in the main window or in another window with the same file.</summary>
+    private void OnSavedElsewhere(BookmarkList list, Bookmark bookmark, bool isDeleted)
+    {
+        if (list == Bookmarks || Log is not { } log) return;
+        if (bookmark.File == "" && log.FindRows([bookmark])[0] is var row and >= 0) bookmark = bookmark with { File = log.FileOf(row) };
+        if (log.Files.Contains(bookmark.File, StringComparer.OrdinalIgnoreCase)) Bookmarks.Apply(bookmark, isDeleted);
+    }
+
+    public Task<string> LoadBookmarksAsync() => Task.FromResult(""); // they were read with the files
+
+    /// <summary>
+    /// Place of a bookmark in the list. Without an entry of its own it is the visible one before it.
+    /// Returns -1 if the filter hides the entry.
+    /// </summary>
+    public int IndexOf(Bookmark bookmark)
+    {
+        int row = Log!.FindRowAt(bookmark);
+        if (row < 0) return -1;
+        if (_visible is null || bookmark.IsFor(Log.Read(row))) return IndexOf(row);
+        int index = Array.BinarySearch(_visible, row);
+        return index >= 0 ? index : ~index - 1;
+    }
+
+    /// <summary>True if the files already reached to this bookmark when they were opened.</summary>
+    public bool Contains(Bookmark bookmark) => Log is { Count: > 0 } log && log.AddedOf(log.Count - 1) >= bookmark.Added;
+
     // The recording may have given the file another name since it was opened. The service finds it then.
     private static string SaveBookmark(Bookmark bookmark, bool isDeleted) =>
         new CsvExportService { LogFilePath = bookmark.File }.SaveBookmark(bookmark, isDeleted);
 
     private static string Entries(int count) => count.ToString("N0", German) + (count == 1 ? " Eintrag" : " Einträge");
 
-    private static SavedLogRow ReadRow(SavedLog log, int row) => new(row, log.FileName(row), log.Read(row));
+    private static SavedLogRow ReadRow(SavedLog log, int row) => new(row, log.FileOf(row), log.Read(row));
 
     /// <summary>Position of a row in the list, or -1 if the filter hides it.</summary>
     public int IndexOf(int row) => _visible is null ? row : Math.Max(-1, Array.BinarySearch(_visible, row));
@@ -201,6 +244,7 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
     {
         _searchDelay.Stop();
         _closed.Cancel();
+        BookmarkList.Saved -= OnSavedElsewhere;
         Log?.Dispose();
     }
 }

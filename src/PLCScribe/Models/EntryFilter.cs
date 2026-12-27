@@ -27,11 +27,14 @@ public static class EntryJump
 public sealed record EntryFilter(
     bool Controller, bool Binary, bool App, bool Error, string Search, IReadOnlyList<ColumnFilter> Columns)
 {
+    /// <summary>Only entries with one of these bookmarks match; null if it doesn't matter.</summary>
+    public BookmarkSet? Marked { get; init; }
+
     /// <summary>True if every entry matches.</summary>
     public bool IsEmpty => Controller && Binary && App && Error && !NeedsText && Columns.Count == 0;
 
     /// <summary>False if the type, the time of arrival and the file are enough to decide.</summary>
-    public bool NeedsText => Search != "" || Columns.Any(c => !IsKnown(c));
+    public bool NeedsText => Search != "" || Marked is not null || Columns.Any(c => !IsKnown(c));
 
     public bool NeedsData => Search != "" || Columns.Any(c => c.Kind is ColumnKind.Data or ColumnKind.Field);
 
@@ -53,6 +56,7 @@ public sealed record EntryFilter(
             : (Controller || !type.HasFlag(EntryType.Controller))
               && (Binary  || !type.HasFlag(EntryType.Binary))
               && (App     || !type.HasFlag(EntryType.App));
+        if (Marked is not null && !Marked.Contains(added)) return false;
         if (!isShown || Columns.Count == 0) return isShown;
 
         var row = new FilterRow { Added = added, Type = type, File = file };
@@ -64,6 +68,7 @@ public sealed record EntryFilter(
     /// <summary>Second part of the filter, for which a saved log has to read the entry.</summary>
     public bool MatchesText(in FilterRow row)
     {
+        if (Marked is not null && Marked.Find(row.Added, row.DeviceTime) is null) return false;
         foreach (var column in Columns)
             if (!IsKnown(column) && !column.Matches(row)) return false;
         return MatchesSearch(row);

@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:PLCScribe.Helpers"
+        xmlns:views="clr-namespace:PLCScribe.Views"
         Title="{Binding Title}"
         Width="1000" Height="600" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -26,8 +27,12 @@
                           ToolTip="Auch die Abtastwerte der Kurven als Einträge zeigen"/>
                 <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
                 <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox x:Name="cbOnlyBookmarks" Content="Nur Lesezeichen" IsChecked="{Binding OnlyBookmarks}" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                          Margin="6,0,12,0" ToolTip="Nur Einträge mit einem Stern anzeigen"/>
                 <Button x:Name="btResetFilter" Content="_Zurücksetzen" Style="{StaticResource BarButton}" Command="{Binding ResetFilterCommand}"
                         ToolTip="Alle Einträge zeigen, Suche und Filterfelder leeren"/>
+                <Button x:Name="btBookmarks" Content="_Lesezeichen…" Style="{StaticResource BarButton}" Click="BtBookmarks_Click"
+                        IsEnabled="{Binding IsOpen}" ToolTip="Alle Lesezeichen in diesen Dateien"/>
                 <Button x:Name="btTrace" Content="_Kurven…" Style="{StaticResource BarButton}" Click="BtTrace_Click"
                         IsEnabled="{Binding IsOpen}" ToolTip="Werte aus den Daten als Kurven anzeigen"/>
             </StackPanel>
@@ -53,6 +58,8 @@
             <TextBlock x:Name="tbStatus" Text="{Binding StatusText}" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
 
+        <views:BookmarkEditor x:Name="bookmarkEditor" DockPanel.Dock="Top" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
+
         <ListView x:Name="lvLog"
                   ItemsSource="{Binding Rows}"
                   ItemContainerStyle="{StaticResource LogRow}"
@@ -74,6 +81,7 @@
                     <GridView.ColumnHeaderContextMenu>
                         <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened"/>
                     </GridView.ColumnHeaderContextMenu>
+                    <GridViewColumn Header="Lesezeichen" Width="30" CellTemplate="{StaticResource StarCell}"/>
                     <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding AddedFormatted}" Width="160"/>
                     <GridViewColumn Header="Zeit" DisplayMemberBinding="{Binding DeviceTimeFormatted}" Width="160"/>
                     <!-- Takes the remaining width, see LogListColumns -->
@@ -101,6 +109,9 @@
             </ListView.View>
             <ListView.ContextMenu>
                 <ContextMenu>
+                    <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
+                    <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
+                    <Separator/>
                     <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
                 </ContextMenu>
             </ListView.ContextMenu>

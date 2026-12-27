@@ -335,7 +335,7 @@ public sealed class MainWindowTests : IDisposable
     public Task Columns_can_be_hidden_and_come_back_to_their_place() => Test(async (window, _) =>
     {
         var columns = ((GridView)window.lvLog.View).Columns;
-        string[] all = ["Hinzugefügt", "Zeit", "Text", "Daten", "Typ"];
+        string[] all = ["Lesezeichen", "Hinzugefügt", "Zeit", "Text", "Daten", "Typ"];
         string[] Visible() => columns.Select(c => c.Header.ToString()!).ToArray();
 
         async Task Toggle(string header)
@@ -399,7 +399,7 @@ public sealed class MainWindowTests : IDisposable
         Ui.Click(Ui.Item(fields.Items, "r__X"));
         window.extrasMenu.IsOpen = false;
         await Ui.Idle();
-        Assert.Equal(["Hinzugefügt", "Zeit", "Text", "Daten", "r_X", "Typ"], Visible());
+        Assert.Equal(["Lesezeichen", "Hinzugefügt", "Zeit", "Text", "Daten", "r_X", "Typ"], Visible());
         Ui.Find<TextBlock>(window.lvLog, t => t.Text == "25"); // the value in its cell
 
         FilterBox(window, "r_X").Text = ">10";
@@ -468,12 +468,13 @@ public sealed class MainWindowTests : IDisposable
         var list  = window.Columns;
 
         Assert.False(list.PrepareFilter(null, 5)); // no entry
-        Assert.False(list.PrepareFilter(entry, X(3))); // "Daten" has many values
+        Assert.False(list.PrepareFilter(entry, X(4))); // "Daten" has many values
+        Assert.False(list.PrepareFilter(entry, X(0))); // the star
         Assert.False(list.PrepareFilter(entry, 10_000)); // behind the last column
         Ui.Click(window.miFilterValue);
         Assert.False(vm.Columns.AreVisible);
 
-        Assert.True(list.PrepareFilter(entry, X(2)));
+        Assert.True(list.PrepareFilter(entry, X(3)));
         Ui.Click(window.miFilterValue);
         await Wait.Until(() => vm.FilteredEntries.Count == 1, "text");
         Assert.True(vm.Columns.AreVisible);
@@ -481,10 +482,10 @@ public sealed class MainWindowTests : IDisposable
 
         vm.Columns.Clear();
         Assert.True(list.PrepareFilter(entry, -1)); // with the keyboard
-        Assert.True(list.PrepareFilter(entry, X(0)));
+        Assert.True(list.PrepareFilter(entry, X(1)));
         Ui.Click(window.miFilterValue);
         Assert.Equal(entry.AddedFormatted[..8], vm.Columns["Hinzugefügt"].FilterText); // the same second
-        Assert.True(list.PrepareFilter(entry, X(4)));
+        Assert.True(list.PrepareFilter(entry, X(5)));
         Ui.Click(window.miFilterValue);
         Assert.Equal("Steuerung", vm.Columns["Typ"].FilterText);
         var field = vm.Columns.AddField("r_X");
@@ -556,6 +557,254 @@ public sealed class MainWindowTests : IDisposable
         Assert.Empty(Ui.Errors);
     });
 
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    /// <summary>Adds entries with different times, because a bookmark finds its entry by the time.</summary>
+    private static async Task AddTimed(MainViewModel vm, int count)
+    {
+        var now = DateTime.Now;
+        for (int i = 1; i <= count; i++)
+            vm.AddEntry(LogEntry.Create(now.AddSeconds(i - count), DateTime.MinValue, $"Nr. {i}", "", 0, EntryType.App, false));
+        await Ui.Idle();
+    }
+
+    private static BookmarkStar Star(MainWindow window, int index)
+    {
+        window.UpdateLayout();
+        return Ui.Find<BookmarkStar>(window.lvLog.ItemContainerGenerator.ContainerFromIndex(index));
+    }
+
+    private static T Window<T>() where T : Window => Ui.App.Windows.OfType<T>().Single();
+
+    private string[] SavedBookmarks() => File.ReadLines(_log).Where(l => l.StartsWith(Bookmark.LineStart)).Select(l => l.Split(';')[2]).ToArray();
+
+    [Fact]
+    public Task Star_sets_a_bookmark_with_a_comment() => Test(async (window, vm) =>
+    {
+        Ui.WithCtrl(() => Ui.Press(window.tbSearch, Key.B));
+        Assert.Equal("Zuerst einen Eintrag auswählen.", vm.StatusText);
+        await AddTimed(vm, 3);
+        var star = Star(window, 1);
+        Assert.False(star.HasBookmark);
+        Assert.Equal("Lesezeichen setzen (Strg+B)", star.ToolTip);
+
+        Ui.Click(star);
+        Assert.Equal(1, window.lvLog.SelectedIndex);
+        Assert.True(window.bookmarkEditor.IsOpen);
+        Assert.True(vm.IsListInUse()); // the list stops
+        window.bookmarkEditor.tbComment.Text = "Ventil";
+        Ui.Click(window.bookmarkEditor.btSave);
+        await Ui.Idle();
+        Assert.True(star.HasBookmark);
+        Assert.Equal("Ventil", star.ToolTip);
+        Assert.False(Star(window, 0).HasBookmark);
+
+        // With the keyboard: the same editor with the comment, and the focus comes back
+        window.lvLog.Focus();
+        Ui.WithCtrl(() => Assert.True(Ui.Press(window.lvLog, Key.B)));
+        Assert.Equal("Ventil", window.bookmarkEditor.tbComment.Text);
+        Ui.WithCtrl(() => Ui.Press(window.lvLog, Key.B)); // already open
+        window.bookmarkEditor.tbComment.Text = "";
+        Ui.Click(window.bookmarkEditor.btSave);
+        await Ui.Idle();
+        Assert.True(window.lvLog.IsKeyboardFocusWithin);
+        Assert.Equal("Lesezeichen ohne Kommentar", star.ToolTip);
+        Assert.Equal(["Ventil", ""], SavedBookmarks());
+
+        vm.AddEntry(LogEntry.CreateRaw(DateTime.Now, [1, 2], false));
+        vm.FilterBinary = true;
+        await Wait.Until(() => vm.FilteredEntries.Count == 4, "raw data");
+        window.lvLog.SelectedIndex = 3;
+        Ui.Click(Star(window, 3));
+        Assert.False(window.bookmarkEditor.IsOpen);
+        Assert.StartsWith("Kein Lesezeichen möglich", vm.StatusText);
+    });
+
+    [Fact]
+    public Task Bookmark_is_set_and_deleted_in_the_menu_of_an_entry() => Test(async (window, vm) =>
+    {
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.False(window.miBookmark.IsEnabled);
+        Ui.Click(window.miDeleteBookmark);
+        await AddTimed(vm, 2);
+        window.lvLog.SelectedIndex = 0;
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.Equal("Lesezeichen setzen…", window.miBookmark.Header);
+        Assert.Equal(Visibility.Collapsed, window.miDeleteBookmark.Visibility);
+        Ui.Click(window.miBookmark);
+        await Ui.Idle();
+        Ui.Click(window.bookmarkEditor.btSave);
+
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.Equal("Lesezeichen bearbeiten…", window.miBookmark.Header);
+        Assert.Equal(Visibility.Visible, window.miDeleteBookmark.Visibility);
+        using (File.Open(_log, FileMode.Open, FileAccess.Read, FileShare.None)) Ui.Click(window.miDeleteBookmark);
+        Assert.True(window.bookmarkEditor.IsOpen); // says why
+        Assert.StartsWith("Nicht gespeichert", window.bookmarkEditor.tbError.Text);
+        window.bookmarkEditor.IsOpen = false;
+        Ui.Click(window.miDeleteBookmark);
+        Assert.Empty(vm.Bookmarks.All);
+    });
+
+    [Fact]
+    public Task Only_bookmarks_can_be_shown() => Test(async (window, vm) =>
+    {
+        await AddTimed(vm, 5);
+        vm.Bookmarks.Set(Bookmark.For(vm.FilteredEntries[1]));
+        window.cbOnlyBookmarks.IsChecked = true;
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "filter");
+        Assert.Equal("1 von 5 Einträgen sichtbar: nur Lesezeichen", vm.FilterInfo);
+        vm.Bookmarks.Set(Bookmark.For(vm.GetEntries()[3]));
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "another bookmark");
+        window.btResetFilter.Command.Execute(null);
+        await Wait.Until(() => vm.FilteredEntries.Count == 5, "all entries");
+        Assert.False(window.cbOnlyBookmarks.IsChecked);
+    });
+
+    [Fact]
+    public Task Window_lists_the_bookmarks_and_jumps_to_the_entries() => Test(async (window, vm) =>
+    {
+        await AddTimed(vm, 200);
+        var entries = vm.GetEntries();
+        int[] marked = [20, 100];
+        vm.Bookmarks.Set(Bookmark.For(entries[marked[1]]) with { Comment = "spät" });
+        vm.Bookmarks.Set(Bookmark.For(entries[marked[0]]) with { Comment = "früh" });
+
+        Ui.Click(window.miBookmarks);
+        var list = Window<BookmarkListWindow>();
+        var listVm = (BookmarkListViewModel)list.DataContext;
+        await listVm.Loaded;
+        await Ui.Idle();
+        Ui.Click(window.miBookmarks);
+        Assert.Same(list, Window<BookmarkListWindow>());
+        Assert.Equal(["früh", "spät"], listVm.Rows.Select(r => r.Comment));
+        Assert.DoesNotContain(list.colFile, ((GridView)list.lvBookmarks.View).Columns);
+        Assert.Equal("2 Lesezeichen", listVm.StatusText);
+        Assert.False(list.btEdit.IsEnabled);
+        Ui.WithCtrl(() => Ui.Press(list.lvBookmarks, Key.B)); // nothing selected
+        Ui.Click(list.btGoTo);
+        Ui.Click(list.btDelete);
+        Assert.Equal(2, listVm.Rows.Count);
+
+        // Selecting doesn't jump, a click or Enter does
+        listVm.Selected = listVm.Rows[0];
+        await Ui.Idle();
+        Assert.Equal(-1, window.lvLog.SelectedIndex);
+        Ui.MouseUp(list.lvBookmarks); // beside the rows
+        Assert.Equal(-1, window.lvLog.SelectedIndex);
+        Ui.MouseUp((UIElement)list.lvBookmarks.ItemContainerGenerator.ContainerFromIndex(0));
+        Assert.Equal(marked[0], window.lvLog.SelectedIndex);
+        listVm.Selected = listVm.Rows[1];
+        list.lvBookmarks.Focus();
+        Assert.True(Ui.Press(list.lvBookmarks, Key.Enter));
+        Assert.Equal(marked[1], window.lvLog.SelectedIndex);
+
+        // Edit and search
+        Assert.True(Ui.Press(list.lvBookmarks, Key.F2));
+        Assert.False(Ui.Press(list.lvBookmarks, Key.Delete)); // belongs to the text now
+        list.bookmarkEditor.tbComment.Text = "später";
+        Ui.Click(list.bookmarkEditor.btSave);
+        await Ui.Idle();
+        Assert.Equal("später", listVm.Selected!.Comment);
+        Assert.True(list.lvBookmarks.IsKeyboardFocusWithin);
+        Ui.WithCtrl(() => Assert.True(Ui.Press(list.lvBookmarks, Key.F)));
+        Assert.True(list.tbSearch.IsKeyboardFocused);
+        list.tbSearch.Text = "früh";
+        Assert.Equal("1 von 2 Lesezeichen", listVm.StatusText);
+        Assert.Null(listVm.Selected); // it is hidden, not deleted
+        Assert.True(Ui.Press(list.tbSearch, Key.Escape));
+        Assert.Equal(2, listVm.Rows.Count);
+        Assert.False(Ui.Press(list.tbSearch, Key.A));
+
+        // Delete
+        listVm.Selected = listVm.Rows[0];
+        using (File.Open(_log, FileMode.Open, FileAccess.Read, FileShare.None)) Ui.Click(list.btDelete);
+        Assert.StartsWith("Nicht gelöscht", listVm.ErrorText);
+        list.lvBookmarks.Focus();
+        Assert.True(Ui.Press(list.lvBookmarks, Key.Delete));
+        Assert.Equal(("", "später"), (listVm.ErrorText, listVm.Selected?.Comment)); // the next one is selected
+        Ui.Click(list.btDelete);
+        Assert.StartsWith("Noch keine Lesezeichen", listVm.StatusText);
+        Assert.True(Ui.Press(list.lvBookmarks, Key.Escape));
+        Assert.Empty(Ui.App.Windows.OfType<BookmarkListWindow>());
+    });
+
+    [Fact]
+    public Task Bookmark_of_an_older_entry_opens_the_log_file() => Test(async (window, vm) =>
+    {
+        var day = DateTime.Today.AddHours(-1);
+        new CsvExportService { LogFilePath = _log }.Write(Enumerable.Range(0, 5).Select(i =>
+            LogEntry.Create(day.AddSeconds(i), day.AddSeconds(i), $"alt {i}", "", 2, EntryType.Controller, true)));
+        var csv = new CsvExportService { LogFilePath = _log };
+        csv.SaveBookmark(new Bookmark(day.AddSeconds(2), day.AddSeconds(2), "vor dem Start"), false);
+        csv.SaveBookmark(new Bookmark(day.AddSeconds(3.5), day.AddSeconds(3.5), "dazwischen"), false);
+        await AddTimed(vm, 2);
+        vm.Bookmarks.Set(Bookmark.For(vm.FilteredEntries[0]) with { Comment = "neu" });
+
+        Ui.Click(window.miBookmarks);
+        var list = (BookmarkListViewModel)Window<BookmarkListWindow>().DataContext;
+        await list.Loaded;
+        Assert.Equal([("alt 2", "vor dem Start"), ("(kein Eintrag zu dieser Zeit)", "dazwischen"), ("Nr. 1", "neu")],
+                     list.Rows.Select(r => (r.Text, r.Comment)));
+
+        async Task<SavedLogWindow> GoTo(int row, int expected)
+        {
+            list.Selected = list.Rows[row];
+            Ui.Click(Window<BookmarkListWindow>().btGoTo);
+            var log = Window<SavedLogWindow>();
+            await log.Opened;
+            await Wait.Until(() => log.lvLog.SelectedIndex == expected, $"entry {expected}");
+            return log;
+        }
+        var log = await GoTo(0, 2);
+        Assert.Same(log, await GoTo(1, 3)); // the entry before it
+
+        // Both windows follow each other
+        var logVm = (SavedLogViewModel)log.DataContext;
+        logVm.Bookmarks.Set(logVm.Bookmarks.All.Single(b => b.Comment == "vor dem Start") with { Comment = "geändert" });
+        Assert.Equal("geändert", list.Rows[0].Comment);
+        vm.Bookmarks.Remove(list.Rows[0].Bookmark);
+        Assert.DoesNotContain(logVm.Bookmarks.All, b => b.Comment == "geändert");
+        log.Close();
+        log = await GoTo(0, 3);
+        log.Close();
+
+        // An entry that has left the list is in the file too
+        vm.ClearList();
+        log = await GoTo(1, 5);
+        Assert.Equal("Nr. 1", list.Rows[1].Text);
+        log.Close();
+
+        // A moment between two entries of the list
+        await AddTimed(vm, 1);
+        var last = vm.GetEntries()[0].Added.AddSeconds(1);
+        vm.Bookmarks.Set(new Bookmark(last, last));
+        list.Selected = list.Rows[^1];
+        Ui.Click(Window<BookmarkListWindow>().btGoTo);
+        Assert.Equal(0, window.lvLog.SelectedIndex);
+
+        File.Delete(_log);
+        list.Selected = list.Rows[0];
+        Ui.Click(Window<BookmarkListWindow>().btGoTo);
+        Assert.StartsWith("Die Protokolldatei mit diesem Eintrag", vm.StatusText);
+    });
+
+    [Fact]
+    public Task Bookmarks_of_an_unreadable_file_are_not_lost() => Test(async (window, vm) =>
+    {
+        await AddTimed(vm, 1);
+        vm.Bookmarks.Set(Bookmark.For(vm.FilteredEntries[0]));
+        using (File.Open(_log, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.StartsWith("Nicht gelesen: Log.txt", await vm.LoadBookmarksAsync());
+        Assert.Single(vm.Bookmarks.All);
+
+        // A change while the files are read counts
+        var loading = vm.LoadBookmarksAsync();
+        vm.Bookmarks.Remove(vm.Bookmarks.All[0]);
+        Assert.Equal("", await loading);
+        Assert.Empty(vm.Bookmarks.All);
+    });
+
     [Fact]
     public Task Text_column_takes_the_remaining_width() => Test(async (window, _) =>
     {
@@ -565,11 +814,11 @@ public sealed class MainWindowTests : IDisposable
         window.Width += 200;
         await Ui.Idle();
         Assert.Equal(width + 200, window.colText.Width, 1.0);
-        ((GridView)window.lvLog.View).Columns[0].Width += 50;
+        ((GridView)window.lvLog.View).Columns[1].Width += 50;
         await Ui.Idle();
         Assert.Equal(width + 150, window.colText.Width, 1.0);
         window.Width = window.MinWidth;
-        ((GridView)window.lvLog.View).Columns[0].Width = 600;
+        ((GridView)window.lvLog.View).Columns[1].Width = 600;
         await Ui.Idle();
         Assert.Equal(100, window.colText.Width);
     });
@@ -848,7 +1097,7 @@ public sealed class MainWindowTests : IDisposable
 
         trace.btSignals.IsChecked = false;
         Ui.Click(trace.btBookmark);
-        Ui.Click(trace.btSaveBookmark);
+        Ui.Click(trace.bookmarkEditor.btSave);
         Assert.True(Assert.Single(vm.Bookmarks.All).IsFor(vm.FilteredEntries[5]));
 
         // New values arrive while the window is open

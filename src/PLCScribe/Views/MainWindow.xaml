@@ -4,6 +4,7 @@
         xmlns:vm="clr-namespace:PLCScribe.ViewModels"
         xmlns:local="clr-namespace:PLCScribe"
         xmlns:helpers="clr-namespace:PLCScribe.Helpers"
+        xmlns:views="clr-namespace:PLCScribe.Views"
         Title="PLCScribe"
         Width="900" Height="560" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -125,6 +126,7 @@
                                 </MenuItem>
                                 <Separator/>
                                 <MenuItem Header="Protokolle öffnen…" Click="MiOpenLogs_Click"/>
+                                <MenuItem x:Name="miBookmarks" Header="Lesezeichen…" Click="MiBookmarks_Click"/>
                                 <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
                                 <MenuItem x:Name="miLogFile" Header="Protokolldatei…" Click="MiLogFile_Click"
                                           AutomationProperties.HelpText="{Binding Data.LogFilePath, Source={StaticResource Proxy}}">
@@ -185,6 +187,8 @@
                     <CheckBox Content="Binär"     IsChecked="{Binding FilterBinary}"     Style="{StaticResource FilterCheckBox}"
                               ToolTip="Rohdaten der Telegramme"/>
                     <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox x:Name="cbOnlyBookmarks" Content="Nur Lesezeichen" IsChecked="{Binding OnlyBookmarks}" Style="{StaticResource FilterCheckBox}"
+                              Margin="6,0,0,0" ToolTip="Nur Einträge mit einem Stern anzeigen"/>
                 </StackPanel>
             </WrapPanel>
         </StackPanel>
@@ -219,6 +223,7 @@
                     <GridView.ColumnHeaderContextMenu>
                         <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
                     </GridView.ColumnHeaderContextMenu>
+                    <GridViewColumn Header="Lesezeichen" Width="30" CellTemplate="{StaticResource StarCell}"/>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
                                     Width="150"/>
@@ -254,6 +259,9 @@
             <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
                 <ContextMenu Closed="ListMenu_Closed">
+                    <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
+                    <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
+                    <Separator/>
                     <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
                     <Separator/>
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
@@ -277,6 +285,8 @@
                 </ContextMenu>
             </ListView.ContextMenu>
         </ListView>
+
+        <views:BookmarkEditor x:Name="bookmarkEditor" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
 
         <!-- Shows what was typed in the list to jump to an entry -->
         <Border x:Name="jumpBar" Grid.Row="2" Visibility="Collapsed"

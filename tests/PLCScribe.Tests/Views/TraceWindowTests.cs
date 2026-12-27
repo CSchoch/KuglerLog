@@ -672,36 +672,36 @@ public sealed class TraceWindowTests
             view.SetCursors(At(10), At(14));
             Ui.Click(window.btBookmark);
             Assert.True(window.bookmarkEditor.IsOpen);
-            Assert.Equal("24.12.2026 10:00:10:000", window.tbBookmarkTime.Text);
-            Assert.Equal(Visibility.Collapsed, window.btDeleteBookmark.Visibility);
-            Assert.Equal(Visibility.Collapsed, window.tbBookmarkError.Visibility);
+            Assert.Equal("24.12.2026 10:00:10:000", window.bookmarkEditor.tbTime.Text);
+            Assert.Equal(Visibility.Collapsed, window.bookmarkEditor.btDelete.Visibility);
+            Assert.Equal(Visibility.Collapsed, window.bookmarkEditor.tbError.Visibility);
 
             // The window stays open with the text if saving fails
-            window.tbComment.Text = " Ventil; zu ";
+            window.bookmarkEditor.tbComment.Text = " Ventil; zu ";
             error = "Zugriff verweigert";
-            Ui.Click(window.btSaveBookmark);
+            Ui.Click(window.bookmarkEditor.btSave);
             Assert.True(window.bookmarkEditor.IsOpen);
-            Assert.Equal("Nicht gespeichert: Zugriff verweigert", window.tbBookmarkError.Text);
-            Assert.Equal(Visibility.Visible, window.tbBookmarkError.Visibility);
+            Assert.Equal("Nicht gespeichert: Zugriff verweigert", window.bookmarkEditor.tbError.Text);
+            Assert.Equal(Visibility.Visible, window.bookmarkEditor.tbError.Visibility);
             error = "";
-            Ui.Click(window.btSaveBookmark);
+            Ui.Click(window.bookmarkEditor.btSave);
             Assert.False(window.bookmarkEditor.IsOpen);
 
             Ui.Click(window.btBookmark);
-            Assert.Equal("Ventil; zu", window.tbComment.Text);
-            window.tbComment.Text = "Ventil offen";
-            Ui.Click(window.btSaveBookmark);
+            Assert.Equal("Ventil; zu", window.bookmarkEditor.tbComment.Text);
+            window.bookmarkEditor.tbComment.Text = "Ventil offen";
+            Ui.Click(window.bookmarkEditor.btSave);
             Assert.Equal("Ventil offen", Assert.Single(bookmarks.All).Comment);
 
             Ui.Click(window.btBookmark);
-            RaiseKey(window.tbComment, Key.A);
-            RaiseKey(window.tbComment, Key.Escape);
+            RaiseKey(window.bookmarkEditor.tbComment, Key.A);
+            RaiseKey(window.bookmarkEditor.tbComment, Key.Escape);
             Assert.False(window.bookmarkEditor.IsOpen);
 
             Ui.WithCtrl(() => RaiseKey(view, Key.B));
             Assert.True(window.bookmarkEditor.IsOpen);
             Ui.WithCtrl(() => RaiseKey(view, Key.B)); // already open
-            Ui.Click(window.btDeleteBookmark);
+            Ui.Click(window.bookmarkEditor.btDelete);
             Assert.Empty(bookmarks.All);
             await Ui.Idle();
             RaiseKey(view, Key.B); // without Ctrl
@@ -728,7 +728,7 @@ public sealed class TraceWindowTests
             Assert.Equal(Visibility.Collapsed, window.miDeleteBookmark.Visibility);
             Ui.Click(window.miBookmark);
             await Ui.Idle();
-            Ui.Click(window.btSaveBookmark);
+            Ui.Click(window.bookmarkEditor.btSave);
             var bookmark = Assert.Single(bookmarks.All);
             Assert.InRange((bookmark.Added - Start).TotalSeconds, 21.49, 21.51);
             await Ui.Idle();
@@ -739,7 +739,7 @@ public sealed class TraceWindowTests
             error = "Zugriff verweigert";
             Ui.Click(window.miDeleteBookmark);
             Assert.True(window.bookmarkEditor.IsOpen);
-            Assert.EndsWith(error, window.tbBookmarkError.Text);
+            Assert.EndsWith(error, window.bookmarkEditor.tbError.Text);
             window.bookmarkEditor.IsOpen = false;
             error = "";
             Ui.Click(window.miDeleteBookmark);
@@ -750,7 +750,7 @@ public sealed class TraceWindowTests
             view.RaiseEvent(MenuOpening(view));
             Ui.Click(window.miBookmark);
             await Ui.Idle();
-            Assert.Equal("24.12.2026 10:00:22:000", window.tbBookmarkTime.Text);
+            Assert.Equal("24.12.2026 10:00:22:000", window.bookmarkEditor.tbTime.Text);
         }, bookmarks: bookmarks);
     }
 

@@ -435,11 +435,11 @@ public partial class TraceWindow : Window
 
     // ── Bookmarks ─────────────────────────────────────────────────────────────
 
-    private Bookmark? _atMenu, _edited;
+    private Bookmark? _atMenu;
 
     private void ShowBookmarks(object? sender, EventArgs e) => view.SetBookmarks(_bookmarks.All);
 
-    private bool IsSet(Bookmark? bookmark) => bookmark is not null && _bookmarks.All.Any(bookmark.IsSamePlace);
+    private bool IsSet(Bookmark? bookmark) => bookmark is not null && _bookmarks.IsSet(bookmark);
 
     private void View_ContextMenuOpening(object sender, ContextMenuEventArgs e) => PrepareMenu(new Point(e.CursorLeft, e.CursorTop));
 
@@ -455,7 +455,10 @@ public partial class TraceWindow : Window
     private void MiBookmark_Click(object sender, RoutedEventArgs e) =>
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () => EditBookmark(_atMenu!)); // the closing menu would close it again
 
-    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e) => DeleteBookmark(_atMenu!);
+    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (_bookmarks.Remove(_atMenu!) is not "" and var error) EditBookmark(_atMenu!, error);
+    }
 
     private void BtBookmark_Click(object sender, RoutedEventArgs e) => EditAtCursor();
 
@@ -476,48 +479,10 @@ public partial class TraceWindow : Window
 
     private void EditBookmark(Bookmark bookmark, string error = "")
     {
-        _edited = bookmark;
         long time = _data.TimeOf(bookmark);
-        tbBookmarkTime.Text = LogEntry.FormatAdded(new DateTime(time), true);
-        tbComment.Text = bookmark.Comment;
-        btDeleteBookmark.Visibility = IsSet(bookmark) ? Visibility.Visible : Visibility.Collapsed;
-        ShowBookmarkError(error);
         bookmarkEditor.HorizontalOffset = view.PositionOf(time) + 8;
         bookmarkEditor.VerticalOffset   = view.Diagram.Top + 24;
-        bookmarkEditor.IsOpen = true;
-        tbComment.Focus();
-        tbComment.SelectAll();
-    }
-
-    private void BookmarkEditor_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Escape) return;
-        bookmarkEditor.IsOpen = false;
-        e.Handled = true;
-    }
-
-    private void BtSaveBookmark_Click(object sender, RoutedEventArgs e)
-    {
-        string error = _bookmarks.Set(_edited! with { Comment = tbComment.Text });
-        ShowBookmarkError(error);
-        bookmarkEditor.IsOpen = error != "";
-    }
-
-    private void BtDeleteBookmark_Click(object sender, RoutedEventArgs e)
-    {
-        bookmarkEditor.IsOpen = false;
-        DeleteBookmark(_edited!);
-    }
-
-    private void DeleteBookmark(Bookmark bookmark)
-    {
-        if (_bookmarks.Remove(bookmark) is not "" and var error) EditBookmark(bookmark, error);
-    }
-
-    private void ShowBookmarkError(string error)
-    {
-        tbBookmarkError.Text = $"Nicht gespeichert: {error}";
-        tbBookmarkError.Visibility = error == "" ? Visibility.Collapsed : Visibility.Visible;
+        bookmarkEditor.Edit(_bookmarks, bookmark, new DateTime(time), error);
     }
 
     // ── Save ──────────────────────────────────────────────────────────────────

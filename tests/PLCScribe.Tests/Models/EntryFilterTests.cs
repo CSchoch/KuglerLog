@@ -64,6 +64,18 @@ public class EntryFilterTests
         Assert.False(filter.NeedsData);
     }
 
+    [Fact]
+    public void Only_entries_with_a_bookmark_can_be_shown()
+    {
+        LogEntry[] entries = [Entry("a", hour: 10), Entry("b", hour: 11), Entry("b", hour: 12)];
+        var filter = ShowAll with { Marked = new BookmarkSet([Bookmark.For(entries[0]), Bookmark.For(entries[1])]) };
+        Assert.False(filter.IsEmpty);
+        Assert.Equal([entries[0], entries[1]], entries.Where(filter.Matches));
+        Assert.Equal([entries[1]], entries.Where((filter with { Search = "b" }).Matches));
+        var sameTime = LogEntry.Create(entries[0].Added, DateTime.MinValue, "c", "", 0, EntryType.App, false);
+        Assert.False(filter.Matches(sameTime));
+    }
+
     [Theory]
     [InlineData("w", 0, 0)]
     [InlineData("w", 1, 2)]

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using PLCScribe.Models;
 using PLCScribe.ViewModels;
 
@@ -24,6 +25,7 @@ public partial class SavedLogWindow : Window
         _columns = new LogListColumns(lvLog, colText, _vm.Columns, _vm.FindFieldsAsync);
         _columns.FilterCompleted += () => _ = _vm.ApplyFilterAsync();
         _columns.LeftFilter      += FocusEntries;
+        _columns.StarClicked     += EditBookmark;
         Closed += (_, _) => _vm.Dispose();
         Opened = _vm.OpenAsync(paths);
     }
@@ -37,7 +39,12 @@ public partial class SavedLogWindow : Window
 
     private void LvLog_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (!LogListColumns.IsInHeader(e.OriginalSource)) miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
+        miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+        bool isMarked = SelectedPlace is { } place && _vm.Bookmarks.IsSet(place);
+        miBookmark.IsEnabled        = lvLog.SelectedItem is not null;
+        miBookmark.Header           = isMarked ? "Lesezeichen bearbeiten…" : "Lesezeichen setzen…";
+        miDeleteBookmark.Visibility = isMarked ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void MiFilterValue_Click(object sender, RoutedEventArgs e) => _columns.FilterByValue();
@@ -52,6 +59,51 @@ public partial class SavedLogWindow : Window
         (lvLog.ItemContainerGenerator.ContainerFromIndex(lvLog.SelectedIndex) as ListViewItem)?.Focus();
     }
 
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private BookmarkListWindow? _bookmarkWindow;
+
+    private Bookmark? SelectedPlace => lvLog.SelectedItem is SavedLogRow row ? Bookmark.For(row.Entry, row.Path) : null;
+
+    private void EditBookmark()
+    {
+        if (!bookmarkEditor.IsOpen && SelectedPlace is { } place) _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, place);
+    }
+
+    private void MiBookmark_Click(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, EditBookmark); // the closing menu would close it again
+
+    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedPlace is { } place && _vm.Bookmarks.Remove(place) is not "" and var error)
+            _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, place, error);
+    }
+
+    // Later, because the closing window itself moves the focus
+    private void BookmarkEditor_Closed(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusEntries);
+
+    private void BtBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        if (_bookmarkWindow is null)
+        {
+            _bookmarkWindow = new BookmarkListWindow(_vm, showFiles: _vm.Log!.Files.Count > 1) { Owner = this };
+            _bookmarkWindow.Closed += (_, _) => _bookmarkWindow = null;
+            _bookmarkWindow.Chosen += bookmark => SelectIndex(_vm.IndexOf(bookmark));
+            _bookmarkWindow.Show();
+        }
+        _bookmarkWindow.Activate();
+    }
+
+    /// <summary>Shows the entry of a bookmark from the main window.</summary>
+    internal async Task GoToAsync(Bookmark bookmark)
+    {
+        await Opened;
+        if (_vm.Log is not null) SelectIndex(_vm.IndexOf(bookmark));
+    }
+
+    /// <summary>True if this window can show the entry of a bookmark.</summary>
+    internal bool Contains(Bookmark bookmark) => _vm.Contains(bookmark);
+
     // ── Search ────────────────────────────────────────────────────────────────
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -62,6 +114,7 @@ public partial class SavedLogWindow : Window
             tbSearch.Focus();
             tbSearch.SelectAll();
         }
+        else if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) EditBookmark();
         else if (e.Key == Key.F3) _ = GoToMatchAsync(forward: Keyboard.Modifiers != ModifierKeys.Shift);
         else if (e.Key == Key.Enter && tbSearch.IsKeyboardFocused) _ = GoToMatchAsync(forward: true);
         else if (e.Key == Key.Escape && tbSearch.IsKeyboardFocused && _vm.SearchText != "")
@@ -138,7 +191,7 @@ public partial class SavedLogWindow : Window
     {
         if (_traceWindow is null)
         {
-            _traceWindow = new TraceWindow(async token => await _vm.ReadCurvesAsync(token), isLive: false, _vm.Bookmarks!) { Owner = this };
+            _traceWindow = new TraceWindow(async token => await _vm.ReadCurvesAsync(token), isLive: false, _vm.Bookmarks) { Owner = this };
             _traceWindow.Closed += (_, _) => _traceWindow = null;
             _traceWindow.RowChosen += (_, row) => SelectRow(row);
             _traceWindow.Show();
@@ -147,9 +200,10 @@ public partial class SavedLogWindow : Window
         if (signal is not null) _traceWindow.ShowSignal(signal);
     }
 
-    private void SelectRow(int row)
+    private void SelectRow(int row) => SelectIndex(_vm.IndexOf(row));
+
+    private void SelectIndex(int index)
     {
-        int index = _vm.IndexOf(row);
         if (index < 0)
         {
             _vm.StatusText = "Der Eintrag ist in der Liste nicht sichtbar. Filter und Suche prüfen.";

@@ -1,0 +1,63 @@
+<Window x:Class="PLCScribe.Views.BookmarkListWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PLCScribe.Views"
+        Title="PLCScribe – Lesezeichen"
+        Width="680" Height="360" MinWidth="420" MinHeight="220"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,4,6,4">
+                <Button x:Name="btGoTo" Content="_Anzeigen" Style="{StaticResource BarButton}" Click="BtGoTo_Click" IsEnabled="{Binding HasSelection}"
+                        ToolTip="Zum Eintrag springen (Klick oder Eingabetaste)"/>
+                <Button x:Name="btEdit" Content="_Kommentar…" Style="{StaticResource BarButton}" Click="BtEdit_Click" IsEnabled="{Binding HasSelection}"
+                        ToolTip="Kommentar bearbeiten (F2)"/>
+                <Button x:Name="btDelete" Content="_Löschen" Style="{StaticResource BarButton}" Click="BtDelete_Click" IsEnabled="{Binding HasSelection}"
+                        ToolTip="Lesezeichen löschen, der Eintrag bleibt (Entf)"/>
+            </StackPanel>
+            <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
+        </DockPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="8,4">
+            <TextBlock x:Name="tbError" Text="{Binding ErrorText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ErrorText}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <TextBlock x:Name="tbStatus" Text="{Binding StatusText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+
+        <local:BookmarkEditor x:Name="bookmarkEditor" DockPanel.Dock="Top" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
+
+        <ListView x:Name="lvBookmarks" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" SelectionMode="Single"
+                  AutomationProperties.Name="Lesezeichen" IsTextSearchEnabled="False"
+                  PreviewMouseLeftButtonUp="LvBookmarks_PreviewMouseLeftButtonUp">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <!-- The theme has a fixed dark blue, which is unreadable on a black background -->
+                    <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding Added}" Width="160"/>
+                    <GridViewColumn Header="Text" DisplayMemberBinding="{Binding Text}" Width="240"/>
+                    <GridViewColumn Header="Kommentar" DisplayMemberBinding="{Binding Comment}" Width="230"/>
+                    <!-- Only if several files are open -->
+                    <GridViewColumn x:Name="colFile" Header="Datei" DisplayMemberBinding="{Binding File}" Width="140"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

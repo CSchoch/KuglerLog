@@ -182,6 +182,27 @@ public sealed class SavedLogTests : IDisposable
     }
 
     [Fact]
+    public async Task Entries_of_bookmarks_are_found()
+    {
+        string first = _folder.File("Log.txt"), second = _folder.File("B.txt");
+        File.WriteAllText(first, "24.12.2026 10:00:00:000;24.12.2026 09:00:00:000;a\r\n24.12.2026 10:00:00:000;;b\r\n24.12.2026 10:05:00:000;;c\r\n");
+        File.WriteAllText(second, "24.12.2026 10:00:00:000;;d\r\n");
+        using var log = await SavedLog.OpenAsync([first, second], None);
+        var time = new DateTime(2026, 12, 24, 10, 0, 0);
+        string TextOf(int row) => row < 0 ? "" : log.Read(row).Text;
+
+        var b       = new Bookmark(time, DateTime.MinValue, "x", first);
+        var between = new Bookmark(time.AddMinutes(1), time.AddMinutes(1), "", first);
+        Assert.Equal(["b", "", "d", "a"], log.FindRows([b, between, b with { File = second }, new Bookmark(time, time.AddHours(-1))]).Select(TextOf));
+        Assert.Equal("b", TextOf(log.FindRowAt(b)));
+        Assert.Equal(time, log.AddedOf(log.FindRowAt(between)));
+        Assert.Equal(-1, log.FindRowAt(new Bookmark(time.AddDays(-1), time)));
+
+        var marked = Everything with { Marked = new BookmarkSet([b with { File = "" }, between]) };
+        Assert.Equal(["b", "d"], (await log.FilterAsync(marked, None))!.Select(TextOf).Order()); // the time is the same in both files
+    }
+
+    [Fact]
     public async Task Columns_and_decoded_fields_can_be_filtered()
     {
         string first = _folder.File("Log.txt"), second = _folder.File("B.txt");

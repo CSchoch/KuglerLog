@@ -176,12 +176,32 @@ public sealed class CsvExportService
         }
     }
 
+    /// <summary>All parts of the log that exist, oldest first.</summary>
+    public IReadOnlyList<string> GetFiles()
+    {
+        lock (_lock)
+        {
+            if (string.IsNullOrEmpty(_logFilePath)) return [];
+            var files = OlderFiles().Select(f => f.Path).ToList();
+            if (File.Exists(_logFilePath)) files.Add(Path.GetFullPath(_logFilePath));
+            return files;
+        }
+    }
+
+    /// <summary>File with the entries of this time, or null if it doesn't exist any more.</summary>
+    public string? FindFile(DateTime added)
+    {
+        lock (_lock)
+        {
+            try { return FileOf(added) is var path && File.Exists(path) && FirstTime(path) <= added ? path : null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
     /// <summary>The newest part of the log that begins before this time.</summary>
     private string FileOf(DateTime added)
     {
-        var files = OlderFiles().Select(f => f.Path).ToList();
-        if (File.Exists(_logFilePath)) files.Add(_logFilePath);
-        return files.FindLast(path => FirstTime(path) <= added) ?? _logFilePath;
+        return GetFiles().LastOrDefault(path => FirstTime(path) <= added) ?? _logFilePath;
     }
 
     private static DateTime? FirstTime(string path)

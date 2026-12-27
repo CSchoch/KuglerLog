@@ -11,7 +11,7 @@ using PLCScribe.Services;
 
 namespace PLCScribe.ViewModels;
 
-public partial class MainViewModel : ObservableObject, IDisposable
+public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposable
 {
     // ── Services ──────────────────────────────────────────────────────────────
 
@@ -59,6 +59,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _filterBinary; // raw telegram bytes, hidden as in Delphi
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
+    [ObservableProperty] private bool _onlyBookmarks;
 
     /// <summary>Text to mark in the "Text" column: the search, or the filter of that column.</summary>
     [ObservableProperty] private string _highlightText = "";
@@ -156,6 +157,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public MainViewModel()
     {
         Bookmarks = new BookmarkList(_csv.SaveBookmark);
+        Bookmarks.Changed += OnBookmarksChanged;
+        BookmarkList.Saved += OnSavedElsewhere;
         ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
@@ -200,6 +203,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnFilterBinaryChanged(bool value)         => _ = ApplyFilterAsync();
     partial void OnFilterAppChanged(bool value)            => _ = ApplyFilterAsync();
     partial void OnFilterErrorChanged(bool value)          => _ = ApplyFilterAsync();
+    partial void OnOnlyBookmarksChanged(bool value)        => _ = ApplyFilterAsync();
 
     partial void OnLogFilePathChanged(string value)
     {
@@ -287,11 +291,82 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public int ListCount => FilterBinary ? _allEntries.Count : _allEntries.Count - _binaryCount;
     private int _binaryCount;
 
-    /// <summary>Bookmarks that were set since the start of the program.</summary>
-    public BookmarkList Bookmarks { get; }
-
     /// <summary>Copy of all entries in the list, also of those that the filter hides.</summary>
     public List<LogEntry> GetEntries() => [.. _allEntries];
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Bookmarks that were set since the start of the program. The older ones are in the log files,
+    /// see LoadBookmarksAsync.
+    /// </summary>
+    public BookmarkList Bookmarks { get; }
+
+    /// <summary>The bookmarks for the stars in the list and for the filter.</summary>
+    [ObservableProperty] private BookmarkSet _marks = new([]);
+
+    // Texts of entries that may have left the list
+    private readonly Dictionary<Bookmark, string> _markedTexts = [];
+
+    private void OnBookmarksChanged(object? sender, EventArgs e)
+    {
+        Marks = new BookmarkSet(Bookmarks.All);
+        if (OnlyBookmarks) _ = ApplyFilterAsync();
+    }
+
+    /// <summary>Follows a change in a window that shows a file of this log.</summary>
+    private void OnSavedElsewhere(BookmarkList list, Bookmark bookmark, bool isDeleted)
+    {
+        if (list != Bookmarks && _csv.GetFiles().Contains(bookmark.File, StringComparer.OrdinalIgnoreCase))
+            Bookmarks.Apply(bookmark with { File = "" }, isDeleted);
+    }
+
+    public async Task<string> LoadBookmarksAsync()
+    {
+        while (true)
+        {
+            int version = Bookmarks.Version;
+            var (found, texts, error) = await Task.Run(async () =>
+            {
+                using var log = await SavedLog.OpenAsync(_csv.GetFiles());
+                var marked = log.Bookmarks.ToList();
+                return (marked, log.FindRows(marked).Select(row => row < 0 ? null : log.Read(row).Text).ToList(), string.Join("; ", log.Errors));
+            });
+            if (version != Bookmarks.Version) continue; // one was changed meanwhile
+
+            // The running list has no file names, because the current file gets another name every day
+            var bookmarks = found.Select(b => b with { File = "" }).ToList();
+            for (int i = 0; i < found.Count; i++)
+                if (texts[i] is { } text) _markedTexts[bookmarks[i].Place] = text;
+            // What a file contains that can't be read now must not get lost
+            if (error != "") bookmarks.AddRange(Bookmarks.All.Where(b => !bookmarks.Exists(b.IsSamePlace)).ToList());
+            Bookmarks.Load(bookmarks);
+            return error == "" ? "" : $"Nicht gelesen: {error}";
+        }
+    }
+
+    public IReadOnlyList<string?> FindTexts(IReadOnlyList<Bookmark> bookmarks)
+    {
+        var marks = new BookmarkSet(bookmarks);
+        foreach (var entry in _allEntries)
+            if (marks.Find(entry) is { } bookmark) _markedTexts[bookmark.Place] = entry.Text;
+        return bookmarks.Select(b => _markedTexts.GetValueOrDefault(b.Place)).ToList();
+    }
+
+    /// <summary>
+    /// Entry of a bookmark in the list, also if the filter hides it. For a bookmark between two entries
+    /// it is the one before it. Null if the bookmark is older than the list.
+    /// </summary>
+    public LogEntry? FindEntry(Bookmark bookmark)
+    {
+        if (_allEntries.Find(bookmark.IsFor) is { } entry) return entry;
+        // An entry that was found before has left the list, so it is not between two others
+        return _markedTexts.ContainsKey(bookmark.Place) || _allEntries.Count == 0 || _allEntries[0].Added > bookmark.Added
+            ? null : _allEntries.FindLast(e => e.Added <= bookmark.Added);
+    }
+
+    /// <summary>Log file with the entry of a bookmark, or null if it was deleted.</summary>
+    public string? FindLogFile(Bookmark bookmark) => _csv.FindFile(bookmark.Added);
 
     /// <summary>Copies the log files in the background, because they can be up to 500 MB each.</summary>
     private async Task CopyToUsbAsync(char drive)
@@ -459,7 +534,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>What the list shows.</summary>
     private EntryFilter CurrentFilter() => _currentFilter ??=
-        new(FilterController, FilterBinary, FilterApp, FilterError, OnlyMatches ? SearchText : "", Columns.Active);
+        new(FilterController, FilterBinary, FilterApp, FilterError, OnlyMatches ? SearchText : "", Columns.Active)
+            { Marked = OnlyBookmarks ? Marks : null };
 
     /// <summary>
     /// Next or previous entry in the visible list that contains the search text, continuing at the
@@ -487,6 +563,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ResetFilter()
     {
         FilterController = FilterApp = FilterError = true;
+        OnlyBookmarks = false;
         Columns.Clear();
         ClearSearch();
     }
@@ -521,6 +598,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var reasons = new List<string>();
         if (hiddenTypes.Count > 0) reasons.Add("ohne " + string.Join(", ", hiddenTypes));
+        if (OnlyBookmarks) reasons.Add("nur Lesezeichen");
         if (OnlyMatches && SearchText != "") reasons.Add($"Suche „{SearchText}“");
         reasons.AddRange(Columns.Descriptions);
 
@@ -713,6 +791,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _searchDebounceTimer.Stop();
         _minuteTimer.Stop();
+        BookmarkList.Saved -= OnSavedElsewhere;
         _tcp.Dispose();
         if (UsbDrive is { } drive)
         {

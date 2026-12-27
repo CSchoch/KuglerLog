@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -29,6 +30,9 @@ internal sealed class LogListColumns
     /// <summary>The filter has to be applied without waiting for more input.</summary>
     public event Action? FilterCompleted;
 
+    /// <summary>The user has clicked the star of a row, which is selected now.</summary>
+    public event Action? StarClicked;
+
     /// <param name="findFields">Names of the decoded fields that can be shown as columns.</param>
     public LogListColumns(ListView list, GridViewColumn text, ColumnFilters filters, Func<Task<IReadOnlyCollection<string>>> findFields)
     {
@@ -43,11 +47,13 @@ internal sealed class LogListColumns
         Visible.CollectionChanged += (_, _) => NumberColumns(); // also when the user drags a header
         list.SizeChanged    += (_, _) => FitText();
         list.PreviewKeyDown += OnPreviewKeyDown;
+        list.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnClick));
     }
 
     private static LogColumn Of(GridViewColumn column) => (LogColumn)column.Header;
 
-    public IEnumerable<LogColumn> VisibleColumns => Visible.Select(Of);
+    /// <summary>Visible columns with text, so without the one for the stars.</summary>
+    public IEnumerable<LogColumn> VisibleColumns => Visible.Select(Of).Where(c => c.Kind != ColumnKind.Bookmark);
 
     private void NumberColumns()
     {
@@ -204,6 +210,24 @@ internal sealed class LogListColumns
                 return;
         }
         e.Handled = true;
+    }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private void OnClick(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not BookmarkStar star) return;
+        _list.SelectedItem = star.DataContext; // the button takes the click that would select the row
+        StarClicked?.Invoke();
+    }
+
+    /// <summary>Opens the editor below the selected row.</summary>
+    public void EditBookmark(BookmarkEditor editor, BookmarkList bookmarks, Bookmark bookmark, string error = "")
+    {
+        _list.ScrollIntoView(_list.SelectedItem);
+        _list.UpdateLayout();
+        editor.PlacementTarget = _list.ItemContainerGenerator.ContainerFromIndex(_list.SelectedIndex) as UIElement ?? _list;
+        editor.Edit(bookmarks, bookmarks.All.FirstOrDefault(bookmark.IsSamePlace) ?? bookmark, bookmark.Added, error);
     }
 
     // ── "Nach diesem Wert filtern" ────────────────────────────────────────────

@@ -4,7 +4,7 @@ using PLCScribe.Services;
 
 namespace PLCScribe.Models;
 
-public enum ColumnKind { Added, Time, Text, Data, Type, File, Field }
+public enum ColumnKind { Added, Time, Text, Data, Type, File, Field, Bookmark }
 
 /// <summary>Parts of an entry that a filter looks at. Saved logs fill it without creating an entry.</summary>
 public readonly ref struct FilterRow

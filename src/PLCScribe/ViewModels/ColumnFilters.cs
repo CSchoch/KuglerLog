@@ -12,6 +12,9 @@ public sealed partial class LogColumn(string name, ColumnKind kind) : Observable
     [ObservableProperty] private string _filterText = "";
     [ObservableProperty] private bool _isFilterVisible = true;
 
+    /// <summary>Text in the header. Empty for the bookmarks, whose header is a star, because the column is narrow.</summary>
+    public string Title => kind == ColumnKind.Bookmark ? "" : name;
+
     /// <summary>Place in the list, for the order of the Tab key. WPF would go through the headers backwards.</summary>
     [ObservableProperty] private int _position;
 
@@ -46,6 +49,7 @@ public sealed partial class LogColumn(string name, ColumnKind kind) : Observable
         ColumnKind.Data  => entry.Data.Trim().ReplaceLineEndings("; "),
         ColumnKind.Type  => entry.EntryTypeLabel,
         ColumnKind.File  => file,
+        ColumnKind.Bookmark => "",
         _                => DataFields.Find(entry.Data, name, out var value) ? value.ToString() : ""
     };
 
@@ -70,6 +74,7 @@ public sealed partial class ColumnFilters : ObservableObject
 
     public ColumnFilters()
     {
+        Add("Lesezeichen", ColumnKind.Bookmark);
         Add("Hinzugefügt", ColumnKind.Added);
         Add("Zeit",        ColumnKind.Time);
         Add("Text",        ColumnKind.Text);
@@ -124,12 +129,12 @@ public sealed partial class ColumnFilters : ObservableObject
     partial void OnAreVisibleChanged(bool value)
     {
         if (!value) Clear();
-        foreach (var column in _columns) column.IsFilterVisible = value;
+        foreach (var column in _columns) column.IsFilterVisible = value && column.Kind != ColumnKind.Bookmark;
     }
 
     private LogColumn Add(string name, ColumnKind kind)
     {
-        var column = new LogColumn(name, kind) { IsFilterVisible = AreVisible };
+        var column = new LogColumn(name, kind) { IsFilterVisible = AreVisible && kind != ColumnKind.Bookmark };
         column.PropertyChanged += OnColumnChanged;
         _columns.Add(column);
         return column;

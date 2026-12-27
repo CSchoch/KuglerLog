@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:v="clr-namespace:PLCScribe.Views">
     <!-- Looks that the windows with a log list share -->
 
     <!-- Error colours; with high contrast the colours of the user are kept -->
@@ -33,11 +34,66 @@
         </Setter>
     </Style>
 
+    <Geometry x:Key="Star">M 7.00,0.00 L 8.70,4.65 L 13.66,4.84 L 9.76,7.90 L 11.11,12.66 L 7.00,9.90 L 2.89,12.66 L 4.24,7.90 L 0.34,4.84 L 5.30,4.65 Z</Geometry>
+
+    <!-- Cell with the star of a bookmark. Without one, its outline shows in the row under the mouse and in selected rows.
+         It fills the whole cell, which is easier to hit; the list leaves 6 pixels free on both sides. -->
+    <v:BookmarkOfRow x:Key="BookmarkOfRow"/>
+    <Style TargetType="v:BookmarkStar">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Margin" Value="-6,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="v:BookmarkStar">
+                    <Border Background="Transparent">
+                        <Path x:Name="star" Data="{StaticResource Star}" Width="14" Height="14" StrokeThickness="1" Opacity="0"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Stroke="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True">
+                            <Setter TargetName="star" Property="Opacity" Value="1"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True">
+                            <Setter TargetName="star" Property="Opacity" Value="1"/>
+                        </DataTrigger>
+                        <Trigger Property="HasBookmark" Value="True">
+                            <Setter TargetName="star" Property="Opacity" Value="1"/>
+                            <Setter TargetName="star" Property="Fill" Value="#F2B200"/>
+                            <Setter TargetName="star" Property="Stroke" Value="#8A6500"/>
+                        </Trigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasBookmark, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter TargetName="star" Property="Fill" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                            <Setter TargetName="star" Property="Stroke" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                        </MultiDataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <DataTemplate x:Key="StarCell">
+        <v:BookmarkStar>
+            <v:BookmarkStar.Bookmark>
+                <MultiBinding Converter="{StaticResource BookmarkOfRow}">
+                    <Binding/>
+                    <Binding Path="DataContext.Marks" RelativeSource="{RelativeSource AncestorType=ListView}"/>
+                </MultiBinding>
+            </v:BookmarkStar.Bookmark>
+        </v:BookmarkStar>
+    </DataTemplate>
+
     <!-- Name of the column and the box for its filter -->
     <BooleanToVisibilityConverter x:Key="FilterBoxVisibility"/>
     <DataTemplate x:Key="FilterHeader">
         <StackPanel>
-            <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding Title}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <Path x:Name="star" Data="{StaticResource Star}" Visibility="Collapsed" HorizontalAlignment="Center" ToolTip="{Binding Name}"
+                  Stroke="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
             <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,1" Padding="1" TabIndex="{Binding Position}"
                      Visibility="{Binding IsFilterVisible, Converter={StaticResource FilterBoxVisibility}}"
                      ToolTip="{Binding FilterHint}"
@@ -54,6 +110,11 @@
                 </TextBox.Style>
             </TextBox>
         </StackPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Title}" Value="">
+                <Setter TargetName="star" Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
     </DataTemplate>
     <Style x:Key="FilterHeaderContainer" TargetType="GridViewColumnHeader">
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
