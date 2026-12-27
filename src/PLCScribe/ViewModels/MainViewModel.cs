@@ -337,7 +337,7 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
             // The running list has no file names, because the current file gets another name every day
             var bookmarks = found.Select(b => b with { File = "" }).ToList();
             for (int i = 0; i < found.Count; i++)
-                if (texts[i] is { } text) _markedTexts[bookmarks[i].Place] = text;
+                if (texts[i] is { } text) _markedTexts[bookmarks[i].Place()] = text;
             // What a file contains that can't be read now must not get lost
             if (error != "") bookmarks.AddRange(Bookmarks.All.Where(b => !bookmarks.Exists(b.IsSamePlace)).ToList());
             Bookmarks.Load(bookmarks);
@@ -349,8 +349,8 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     {
         var marks = new BookmarkSet(bookmarks);
         foreach (var entry in _allEntries)
-            if (marks.Find(entry) is { } bookmark) _markedTexts[bookmark.Place] = entry.Text;
-        return bookmarks.Select(b => _markedTexts.GetValueOrDefault(b.Place)).ToList();
+            if (marks.Find(entry) is { } bookmark) _markedTexts[bookmark.Place()] = entry.Text;
+        return bookmarks.Select(b => _markedTexts.GetValueOrDefault(b.Place())).ToList();
     }
 
     /// <summary>
@@ -361,7 +361,7 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     {
         if (_allEntries.Find(bookmark.IsFor) is { } entry) return entry;
         // An entry that was found before has left the list, so it is not between two others
-        return _markedTexts.ContainsKey(bookmark.Place) || _allEntries.Count == 0 || _allEntries[0].Added > bookmark.Added
+        return _markedTexts.ContainsKey(bookmark.Place()) || _allEntries.Count == 0 || _allEntries[0].Added > bookmark.Added
             ? null : _allEntries.FindLast(e => e.Added <= bookmark.Added);
     }
 

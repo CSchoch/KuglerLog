@@ -33,7 +33,7 @@ public sealed record Bookmark(DateTime Added, DateTime Device, string Comment = 
     public static Bookmark For(LogEntry entry, string file = "") => new(entry.Added, entry.DeviceTime, "", file);
 
     /// <summary>The same for all bookmarks at one place, whatever their comment is.</summary>
-    public Bookmark Place => this with { Comment = "" };
+    public Bookmark Place() => this with { Comment = "" };
 
     public string ToLine(bool isDeleted) =>
         $"{(isDeleted ? Deleted : Set)}{LogEntry.FormatAdded(Added, true)};{LogEntry.FormatDeviceTime(Device, true)};{(isDeleted ? "" : Comment)}";
@@ -58,11 +58,11 @@ public sealed class BookmarkSet(IEnumerable<Bookmark> bookmarks)
     /// <summary>False if no entry that arrived at this time has a bookmark.</summary>
     public bool Contains(DateTime added) => _byTime.Contains(Milliseconds(added));
 
-    /// <param name="file">Path of the file with the entry. Empty if it doesn't matter.</param>
+    /// <param name="file">Path of the file with the entry. Empty if it doesn't matter, as in a bookmark of the running list.</param>
     public Bookmark? Find(DateTime added, DateTime device, string file = "")
     {
         foreach (var bookmark in _byTime[Milliseconds(added)])
-            if (bookmark.Device.Ticks == Milliseconds(device) && (file == "" || bookmark.File == file)) return bookmark;
+            if (bookmark.Device.Ticks == Milliseconds(device) && (file == "" || bookmark.File == "" || bookmark.File == file)) return bookmark;
         return null;
     }
 

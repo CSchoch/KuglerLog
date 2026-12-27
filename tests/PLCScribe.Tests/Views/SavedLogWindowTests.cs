@@ -210,7 +210,7 @@ public sealed class SavedLogWindowTests : IDisposable
         Assert.True(Ui.Press(window.lvLog, Key.Enter));
         Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
 
-        Ui.Click(Ui.Find<Button>(window.lvLog, b => b.DataContext is SavedLogRow { Row: 2 }));
+        Ui.Click(Ui.Find<Button>(window.lvLog, b => b is not BookmarkStar && b.DataContext is SavedLogRow { Row: 2 }));
         Assert.Equal(2, window.lvLog.SelectedIndex);
         var data = Window<DataDisplayWindow>();
         Assert.Equal("r_X: 2\r\n", data.tbData.Text);

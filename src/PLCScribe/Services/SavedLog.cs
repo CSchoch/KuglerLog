@@ -257,8 +257,8 @@ public sealed class SavedLog : ITraceRows, IDisposable
         var marks = new BookmarkSet(bookmarks);
         for (int row = 0; row < _items.Length && rows.Count < bookmarks.Count; row++)
             if (marks.Contains(AddedOf(row)) && marks.Find(AddedOf(row), DeviceOf(row), FileOf(row)) is { } bookmark)
-                rows.TryAdd(bookmark.Place, row);
-        return bookmarks.Select(b => rows.GetValueOrDefault(b.Place, -1)).ToArray();
+                rows.TryAdd(bookmark.Place(), row);
+        return bookmarks.Select(b => rows.GetValueOrDefault(b.Place(), -1)).ToArray();
     }
 
     /// <summary>Row of a bookmark, or the last one before it. -1 if everything is later.</summary>

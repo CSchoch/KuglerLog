@@ -352,6 +352,7 @@ public sealed class MainWindowTests : IDisposable
         }
 
         Assert.Equal(all, Visible());
+        await Toggle("Lesezeichen");
         await Toggle("Zeit");
         await Toggle("Hinzugefügt");
         await Toggle("Daten");
@@ -363,6 +364,7 @@ public sealed class MainWindowTests : IDisposable
         await Toggle("Text");
         await Toggle("Daten");
         await Toggle("Hinzugefügt");
+        await Toggle("Lesezeichen");
         Assert.Equal(all, Visible());
     });
 

@@ -43,6 +43,8 @@ public sealed class BookmarkTests
         Assert.Equal(a, set.Find(entry));
         Assert.Equal(b, set.Find(entry, "B.txt"));
         Assert.Null(set.Find(entry, "C.txt"));
+        Assert.Equal("x", new BookmarkSet([a with { File = "", Comment = "x" }]).Find(entry, "A.txt")?.Comment); // from the running list
+        Assert.Contains("Comment = a", a.ToString());
         Assert.Null(set.Find(Time, Time.AddSeconds(1)));
         Assert.True(set.Contains(Time.AddTicks(1)));
         Assert.False(set.Contains(Time.AddMilliseconds(1)));
@@ -61,7 +63,7 @@ public sealed class BookmarkTests
         list.Load([bookmark]);
         list.Apply(bookmark with { Comment = "b" }, isDeleted: false);
         Assert.Equal("b", Assert.Single(list.All).Comment);
-        Assert.True(list.IsSet(bookmark.Place));
+        Assert.True(list.IsSet(bookmark.Place()));
         list.Apply(bookmark, isDeleted: true);
         Assert.Empty(list.All);
         Assert.Empty(saved);
