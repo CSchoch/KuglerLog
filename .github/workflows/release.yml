@@ -64,10 +64,16 @@ jobs:
               Start-Sleep -Milliseconds 100
             }
             $client = $listener.AcceptTcpClient()
+            # The program connects before its window is there
+            for ($i = 0; $app.MainWindowTitle -notlike 'Kugler Log*'; $i++) {
+              if ($i -ge 300 -or $app.HasExited) { throw "$name shows no window" }
+              Start-Sleep -Milliseconds 100
+              $app.Refresh()
+            }
+            "$name shows its window after $i more checks"
             Start-Sleep 2
-            $app.Refresh()
-            $null = $app.CloseMainWindow()
-            if (-not $app.WaitForExit(20000)) { throw "$name does not close" }
+            if (-not $app.CloseMainWindow()) { throw "$name can't be asked to close" }
+            if (-not $app.WaitForExit(20000)) { $app.Refresh(); throw "$name does not close, responding: $($app.Responding), window: $($app.MainWindowTitle)" }
             if ($app.ExitCode) { throw "$name ends with code $($app.ExitCode)" }
             $client.Dispose()
             $listener.Stop()
