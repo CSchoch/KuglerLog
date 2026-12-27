@@ -5,7 +5,9 @@ TITLE = "Main Program Sweep (Cycle)"
 VERSION : 0.1
 
 BEGIN
-	ComDebugInstance();
+	// Schnittstelle und Verbindungsnummer an die Steuerung anpassen
+	ComDebugInstance(i_InterfaceID := _."Local~PROFINET-Schnittstelle_1",
+	                 i_ConnectionID := W#16#0FFF);
 END_ORGANIZATION_BLOCK
 END_NAMESPACE
 

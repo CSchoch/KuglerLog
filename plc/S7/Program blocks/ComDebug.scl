@@ -3,6 +3,15 @@ FUNCTION_BLOCK "ComDebug"
 { S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
 VERSION : 0.1
 // Daten von / an PC senden
+//
+// Eingangsparameter (abhängig von der Steuerung, werden nur beim ersten Aufruf nach dem Anlauf übernommen) :
+//               i_InterfaceID       : Hardwarekennung der PROFINET-Schnittstelle, z.B. "Local~PROFINET-Schnittstelle_1"
+//               i_ConnectionID      : Nummer der Verbindung, darf in der Steuerung nur einmal verwendet werden
+   VAR_INPUT 
+      i_InterfaceID : HW_ANY;
+      i_ConnectionID : CONN_OUC;
+   END_VAR
+
    VAR 
       ComParameter { S7_SetPoint := 'False'} : _ELIB.LCom_typeConfig;   // parameter for fb
       DebugCom { S7_SetPoint := 'False'} : _ELIB.LCom_CommunicationFixed;   // instance of fb
@@ -51,9 +60,9 @@ BEGIN
 	IF #Init THEN
 	    //connection parameter
 	    #ComParameter.connection.acceptUnknownPartner := TRUE;
-	    #ComParameter.connection.connectionID := W#16#0FFF;
+	    #ComParameter.connection.connectionID := #i_ConnectionID;
 	    #ComParameter.connection.comService := _.LCOM_TCP_CONNECTION;
-	    #ComParameter.connection.interfaceID := _."Local~PROFINET-Schnittstelle_1";
+	    #ComParameter.connection.interfaceID := #i_InterfaceID;
 	    #ComParameter.connection.isClient := FALSE;
 	    #ComParameter.connection.localPort := 5000;
 	    #ComParameter.connection.connectType := _.LCOM_CON_TYPE_IPV4;

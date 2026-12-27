@@ -70,7 +70,10 @@
       <InstanceOfName>_GLIB.ComDebug</InstanceOfName>
       <InstanceOfType>FB</InstanceOfType>
       <Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">
-  <Section Name="Input" />
+  <Section Name="Input">
+    <Member Name="i_InterfaceID" Datatype="HW_ANY" />
+    <Member Name="i_ConnectionID" Datatype="CONN_OUC" />
+  </Section>
   <Section Name="Output" />
   <Section Name="InOut" />
   <Section Name="Static">
