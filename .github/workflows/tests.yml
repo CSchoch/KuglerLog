@@ -18,11 +18,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Test and measure coverage
-        run: dotnet test tests/KuglerLog.Tests -p:CollectCoverage=true --blame-hang-timeout 3m --blame-hang-dump-type none
+        run: dotnet test tests/PLCScribe.Tests -p:CollectCoverage=true --blame-hang-timeout 3m --blame-hang-dump-type none
       - name: List lines that no test runs
         if: always()
         run: |
-          $report = 'tests/KuglerLog.Tests/TestResults/coverage.cobertura.xml'
+          $report = 'tests/PLCScribe.Tests/TestResults/coverage.cobertura.xml'
           if (-not (Test-Path $report)) { exit 0 } # a test has failed
           $xml = [xml](Get-Content $report)
           $files = $xml.SelectNodes('//class') | Group-Object filename | Sort-Object Name | ForEach-Object {
@@ -37,4 +37,4 @@ jobs:
         if: always()
         with:
           name: coverage
-          path: tests/KuglerLog.Tests/TestResults
+          path: tests/PLCScribe.Tests/TestResults

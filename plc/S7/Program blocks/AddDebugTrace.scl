@@ -4,7 +4,7 @@ FUNCTION_BLOCK "AddDebugTrace"
 VERSION : 0.1
 //======= Add_Debug_Trace ===========================================================
 // Funktion         : Dieser Funktionsbaustein zeichnet bei jedem Aufruf die Werte von bis zu 8 Signalen auf
-//                    und sendet sie in Gruppen an KuglerLog, solange i_Enable = TRUE ist (Endlos-Trace).
+//                    und sendet sie in Gruppen an PLCScribe, solange i_Enable = TRUE ist (Endlos-Trace).
 //                    Aufruf in dem Task, dessen Zyklus aufgezeichnet werden soll, z.B. in einem Weckalarm-OB.
 //                    Es darf nur eine Instanz geben, da der Puffer nur einen Schreiber haben darf.
 //
@@ -202,7 +202,7 @@ BEGIN
 	    // das Senden jederzeit unterbrechen und umgekehrt.
 	    #NextIndex := (#WriteIndex + 1) MOD _.DebugTraceBufferSize;
 	    IF #NextIndex = DebuggingCom.Trace.ReadIndex THEN
-	        // Puffer voll: Gruppe verwerfen, KuglerLog erkennt die Lücke an der Nummer der Abtastung
+	        // Puffer voll: Gruppe verwerfen, PLCScribe erkennt die Lücke an der Nummer der Abtastung
 	        #LostSamples := #LostSamples + INT_TO_UDINT(#GroupCount);
 	    ELSE
 	        DebuggingCom.Trace.WriteIndex := #NextIndex;

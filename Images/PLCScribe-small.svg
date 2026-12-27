@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The same picture with fewer details, for the sizes below 32 pixels in Main.ico. -->
+  <rect width="16" height="16" rx="3" fill="#0E4A5A"/>
+  <path d="M1 13V11H3V5H8V11H9V13H6V7H5V13Z" fill="#FFFFFF"/>
+  <path d="M9 13L9.300 9.700L12 11.300Z" fill="#FFFFFF"/>
+  <path d="M9.600 8.900L12.400 3.300L15 4.700L12.200 10.300Z" fill="#FFB224"/>
+</svg>

@@ -105,7 +105,7 @@ FUNCTION_BLOCK Add_Debug_Trace
 		// Baustein das Senden jederzeit unterbrechen und umgekehrt.
 		ui_Next := (ui_Write + 1) MOD ui_Trace_Buffer_Size;
 		IF ui_Next = Instance.Trace.ui_ReadIndex THEN
-			// Puffer voll: Gruppe verwerfen, KuglerLog erkennt die Lücke an der Nummer der Abtastung
+			// Puffer voll: Gruppe verwerfen, PLCScribe erkennt die Lücke an der Nummer der Abtastung
 			udi_LostSamples := udi_LostSamples + ui_GroupCount;
 		ELSE
 			Instance.Trace.ui_WriteIndex := ui_Next;
