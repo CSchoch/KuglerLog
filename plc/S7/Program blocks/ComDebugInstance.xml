@@ -70,13 +70,16 @@
       <InstanceOfName>_GLIB.ComDebug</InstanceOfName>
       <InstanceOfType>FB</InstanceOfType>
       <Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">
-  <Section Name="Input" />
+  <Section Name="Input">
+    <Member Name="i_InterfaceID" Datatype="HW_ANY" />
+    <Member Name="i_ConnectionID" Datatype="CONN_OUC" />
+  </Section>
   <Section Name="Output" />
   <Section Name="InOut" />
   <Section Name="Static">
-    <Member Name="ComParameter" Datatype="&quot;LCom_typeConfig&quot;" />
-    <Member Name="DebugCom" Datatype="&quot;LCom_CommunicationFixed&quot;" />
-    <Member Name="Diagnostic" Datatype="&quot;LCom_typeDiagnostics&quot;" />
+    <Member Name="ComParameter" Datatype="&quot;_ELIB.LCom_typeConfig&quot;" />
+    <Member Name="DebugCom" Datatype="&quot;_ELIB.LCom_CommunicationFixed&quot;" />
+    <Member Name="Diagnostic" Datatype="&quot;_ELIB.LCom_typeDiagnostics&quot;" />
     <Member Name="Busy" Datatype="Bool" />
     <Member Name="Status" Datatype="Word" />
     <Member Name="ReceivedLength" Datatype="UDInt" />
@@ -106,7 +109,6 @@
     <Member Name="PointerDataIn" Datatype="UInt" />
     <Member Name="SendVersuche" Datatype="Int" />
     <Member Name="RecVersuche" Datatype="Int" />
-    <Member Name="LfdNrSend" Datatype="Byte" />
     <Member Name="LfdNrRec" Datatype="Byte" />
     <Member Name="CountSend" Datatype="R_TRIG" Version="1.0">
       <AttributeList>
@@ -124,6 +126,7 @@
     <Member Name="TempBuffer" Datatype="Array[0.._.DebugMaxReceiveDataSize] of Byte" />
     <Member Name="TempArray" Datatype="Array[0.._.DebugMaxSendDataSize] of Byte" />
     <Member Name="Init" Datatype="Bool" />
+    <Member Name="LfdNrSend" Datatype="Byte" />
     <Member Name="Window" Datatype="&quot;_GLIB.S_DebugWindowType&quot;" />
   </Section>
 </Sections></Interface>

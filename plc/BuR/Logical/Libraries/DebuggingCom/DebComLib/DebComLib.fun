@@ -28,6 +28,8 @@ FUNCTION_BLOCK CyclicOperations (* *) (*$GROUP=User,$CAT=User,$GROUPICON=User.pn
         ui_Slot             : UINT                  ; (* Platz im Sendefenster *)
         Window              : s_DebugWindowType     ; (* Gesendete, noch nicht quittierte Telegramme *)
         i_Temp              : INT                   ;
+        b_Trace             : BOOL                  ; (* Trace-Gruppe statt Meldung senden *)
+        b_String            : BOOL                  ;
 		            
 		e_StepSend         : e_DebugStepSend        ;
             
@@ -95,6 +97,76 @@ FUNCTION_BLOCK Add_Debug_Data (*//======= Add_Debug_Data =======================
 	VAR
         realtime : DTStructureGetTime;
 		ActTime : DTStructure;
+	END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Add_Debug_Trace (*//======= Add_Debug_Trace ===========================================================
+// Funktion         : Dieser Funktionsbaustein zeichnet bei jedem Aufruf die Werte von bis zu 8 Signalen auf
+//                    und sendet sie in Gruppen an KuglerLog, solange b_Enable = TRUE ist (Endlos-Trace).
+//                    Aufruf in der Taskklasse, deren Zyklus aufgezeichnet werden soll.
+//                    Alle Aufrufe müssen über DebuggingCom.AddTrace und aus einer einzigen Task erfolgen,
+//                    da der Puffer nur einen Schreiber haben darf.
+//
+// Eingangsparameter :
+//               b_Enable            : Aufzeichnung läuft (BOOL), steigende Flanke startet eine neue Aufzeichnung
+//               str_Name            : Name der Aufzeichnung (STRING[80])
+//               udi_CycleTime       : Zykluszeit der aufrufenden Task in Mikrosekunden (UDINT)
+//               ui_Divider          : Nur jeden n-ten Aufruf aufzeichnen, 0 und 1 = jeden (UINT)
+//               Signals             : Name, Einheit und aktueller Wert der Signale. Der erste leere Name beendet
+//                                     die Liste. BOOL-Signale: b_IsBit = TRUE und r_Value = 0.0 oder 1.0
+//
+// Ausgangsparameter :
+//               b_Active            : Aufzeichnung läuft (BOOL)
+//               b_Error             : Zykluszeit oder Name des ersten Signals fehlt (BOOL)
+//               udi_LostSamples     : Verlorene Abtastungen dieser Aufzeichnung, weil der Puffer voll war (UDINT)
+//
+// Beispiel         :
+//               DebuggingCom.AddTrace.Signals[0].str_Name := 'Position';
+//               DebuggingCom.AddTrace.Signals[0].str_Unit := 'mm';
+//               DebuggingCom.AddTrace.Signals[0].r_Value := r_Position;
+//               DebuggingCom.AddTrace(b_Enable := b_TraceOn, str_Name := 'Achse 1', udi_CycleTime := 10000);
+//
+// Daten (Datentyp -2, niederwertiges Byte zuerst) :
+//               0  'KT'                                   12 Abstand der Abtastungen in Mikrosekunden (UDINT)
+//               2  Version = 1 (USINT)                    16 Anzahl Abtastungen in der Gruppe (UINT)
+//               3  Anzahl Signale (USINT)                 18 Position der ersten Abtastung (UINT)
+//               4  Nummer der Aufzeichnung (UDINT)        20 je Signal: 1 = BOOL / 0 = REAL, Länge Name, Name,
+//               8  Nummer der ersten Abtastung (UDINT)       Länge Einheit, Einheit
+//               Danach je Abtastung ein REAL pro Signal. Die Zeit des Telegramms ist die der ersten Abtastung.
+//
+//----------------------------------------------------------------------------------------*) (*$GROUP=User,$CAT=User,$GROUPICON=User.png,$CATICON=User.png*)
+	VAR_INPUT
+		Instance : REFERENCE TO s_DebuggingComType;
+		b_Enable : BOOL;
+		str_Name : STRING[80];
+		udi_CycleTime : UDINT;
+		ui_Divider : UINT;
+		Signals : ARRAY[0..ui_Trace_Max_Signal] OF s_DebugTraceSignalType;
+	END_VAR
+	VAR_OUTPUT
+		b_Active : BOOL;
+		b_Error : BOOL;
+		udi_LostSamples : UDINT;
+	END_VAR
+	VAR
+		realtime : DTStructureGetTime;
+		ActTime : DTStructure;
+		udi_Recording : UDINT; (* Nummer der Aufzeichnung *)
+		udi_SampleNumber : UDINT; (* Nummer der nächsten Abtastung *)
+		udi_Period : UDINT; (* Abstand der Abtastungen in Mikrosekunden *)
+		ui_CallCount : UINT; (* Aufrufe seit der letzten Abtastung *)
+		ui_SignalCount : UINT; (* Signale in der aktuellen Gruppe *)
+		ui_GroupCount : UINT; (* Abtastungen in der aktuellen Gruppe *)
+		ui_GroupSize : UINT; (* Abtastungen einer vollen Gruppe *)
+		ui_Pos : UINT; (* Nächstes Byte in der aktuellen Gruppe *)
+		ui_Write : UINT;
+		ui_Next : UINT;
+		ui_Signal : UINT;
+		b_Run : BOOL;
+		b_Publish : BOOL;
+		by_Temp : BYTE;
+		usi_Length : USINT;
+		udi_Temp : UDINT;
 	END_VAR
 END_FUNCTION_BLOCK
 

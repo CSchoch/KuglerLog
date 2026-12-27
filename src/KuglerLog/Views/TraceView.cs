@@ -104,7 +104,7 @@ public sealed class TraceView : FrameworkElement
     /// <summary>Shows other data. A view of everything or of the end follows new entries.</summary>
     public void SetData(TraceData data)
     {
-        bool isFirst = _data.End == 0, all = ShowsAll, atEnd = To >= _data.End;
+        bool isFirst = _data.End == 0, all = ShowsAll, atEnd = From <= _data.Newest && To >= _data.Newest;
         _data = data;
         if (isFirst || all) ShowWholeTime();
         else if (atEnd) ShowEnd(To - From);
@@ -149,7 +149,7 @@ public sealed class TraceView : FrameworkElement
     }
 
     /// <summary>Shows the newest values; from then on the view runs along with them.</summary>
-    public void ShowEnd(long range) => SetRange(_data.End + range / 20 - range, _data.End + range / 20);
+    public void ShowEnd(long range) => SetRange(_data.Newest + range / 20 - range, _data.Newest + range / 20);
 
     /// <summary>Puts both cursors into the visible range.</summary>
     public void PlaceCursors()

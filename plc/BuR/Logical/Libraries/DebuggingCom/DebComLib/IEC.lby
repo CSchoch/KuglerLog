@@ -8,6 +8,7 @@
     <File>CyclicOperations.st</File>
     <File>AddDebugString.st</File>
     <File>AddDebugData.st</File>
+    <File>AddDebugTrace.st</File>
     <File>InternalFunctions.st</File>
   </Files>
   <Dependencies>

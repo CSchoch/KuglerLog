@@ -25,6 +25,15 @@ public static class Telegram
             [.. TimeAndDate(time), .. Text(text), 0x2E, .. BitConverter.GetBytes(dataType), 0x2E, .. allData]);
     }
 
+    /// <summary>Type 03 with samples like the trace blocks send them: one signal, a sample every 10 ms.</summary>
+    public static byte[] Trace(byte seq, string name, DateTime first, uint recording, uint number, params float[] values) =>
+        Type03(seq, name, first, -2, TraceData(recording, number, 10_000, values));
+
+    public static byte[] TraceData(uint recording, uint number, uint periodMicroseconds, params float[] values) =>
+        [.. "KT"u8, 1, 1, .. BitConverter.GetBytes(recording), .. BitConverter.GetBytes(number),
+         .. BitConverter.GetBytes(periodMicroseconds), .. BitConverter.GetBytes((ushort)values.Length),
+         27, 0, 0, 3, .. "Weg"u8, 1, .. "m"u8, .. values.SelectMany(BitConverter.GetBytes)];
+
     /// <summary>Type 04 (Adept): type 01 with a line break behind the telegram.</summary>
     public static byte[] Type04(byte seq, string text, TimeSpan time) =>
         [.. Frame(seq, "04", [.. BigEndian(time), 0x2E, .. Text(text)]), 0x0D, 0x0A];

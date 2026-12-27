@@ -76,6 +76,7 @@
     <Member Name="Connected" Datatype="Bool" />
     <Member Name="Error" Datatype="Bool" />
     <Member Name="Data" Datatype="&quot;_GLIB.S_DebugDataBufferType&quot;" />
+    <Member Name="Trace" Datatype="&quot;_GLIB.S_DebugTraceBufferType&quot;" />
   </Section>
 </Sections></Interface>
       <MemoryReserve>100</MemoryReserve>

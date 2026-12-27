@@ -47,18 +47,30 @@ FUNCTION_BLOCK CyclicOperations
 			ELSIF NOT b_Sending AND NOT b_Send_Pending THEN
 				ui_Slot := FindResendSlot(Window := Window);
 
-				IF ui_Slot >= ui_Window_Size AND Window.ui_Used < ui_Window_Size AND Instance.Data.Size > 0 THEN
+				IF ui_Slot >= ui_Window_Size AND Window.ui_Used < ui_Window_Size
+					AND (Instance.Data.Size > 0 OR Instance.Trace.ui_ReadIndex <> Instance.Trace.ui_WriteIndex) THEN
 					// Neues Telegramm in den nächsten freien Platz eintragen
 					ui_Slot := (Window.ui_Base + Window.ui_Used) MOD ui_Window_Size;
 					Window.Slots[ui_Slot].usi_lfd_Nr := GetNextTelegramNo(Window.usi_lfd_Nr);
 
-					i_Temp := (Instance.Data.Index + (-(Instance.Data.Size) + ui_Buffer_Size)) MOD ui_Buffer_Size;
-					MakeData(
-						Data := Instance.Data.Data[i_Temp]
-						,aby_Result := aby_Temp
-						);
+					// Meldungen zuerst, Trace-Gruppen nur wenn keine Meldung wartet
+					b_Trace := Instance.Data.Size <= 0;
+					IF b_Trace THEN
+						b_String := FALSE;
+						MakeData(
+							Data := Instance.Trace.Data[Instance.Trace.ui_ReadIndex]
+							,aby_Result := aby_Temp
+							);
+					ELSE
+						i_Temp := (Instance.Data.Index + (-(Instance.Data.Size) + ui_Buffer_Size)) MOD ui_Buffer_Size;
+						b_String := Instance.Data.Data[i_Temp].e_DataType = E_STRING;
+						MakeData(
+							Data := Instance.Data.Data[i_Temp]
+							,aby_Result := aby_Temp
+							);
+					END_IF;
 
-					IF Instance.Data.Data[i_Temp].e_DataType = E_STRING THEN
+					IF b_String THEN
 						MakeSendData(
 							ui_DataLength := ui_Data_Length_String
 							,usi_lfd_Nr := Window.Slots[ui_Slot].usi_lfd_Nr
@@ -80,7 +92,11 @@ FUNCTION_BLOCK CyclicOperations
 
 					Window.Slots[ui_Slot].b_InUse := TRUE;
 					Window.ui_Used := Window.ui_Used + 1;
-					Instance.Data.Size := Instance.Data.Size - 1;
+					IF b_Trace THEN
+						Instance.Trace.ui_ReadIndex := (Instance.Trace.ui_ReadIndex + 1) MOD ui_Trace_Buffer_Size;
+					ELSE
+						Instance.Data.Size := Instance.Data.Size - 1;
+					END_IF;
 				END_IF;
 
 				IF ui_Slot < ui_Window_Size THEN

@@ -3,10 +3,19 @@ FUNCTION_BLOCK "ComDebug"
 { S7_Optimized_Access := 'TRUE' ; Published := 'FALSE' }
 VERSION : 0.1
 // Daten von / an PC senden
+//
+// Eingangsparameter (abhängig von der Steuerung, werden nur beim ersten Aufruf nach dem Anlauf übernommen) :
+//               i_InterfaceID       : Hardwarekennung der PROFINET-Schnittstelle, z.B. "Local~PROFINET-Schnittstelle_1"
+//               i_ConnectionID      : Nummer der Verbindung, darf in der Steuerung nur einmal verwendet werden
+   VAR_INPUT 
+      i_InterfaceID : HW_ANY;
+      i_ConnectionID : CONN_OUC;
+   END_VAR
+
    VAR 
-      ComParameter { S7_SetPoint := 'False'} : _.LCom_typeConfig;   // parameter for fb
-      DebugCom { S7_SetPoint := 'False'} : _.LCom_CommunicationFixed;   // instance of fb
-      Diagnostic { S7_SetPoint := 'False'} : _.LCom_typeDiagnostics;
+      ComParameter { S7_SetPoint := 'False'} : _ELIB.LCom_typeConfig;   // parameter for fb
+      DebugCom { S7_SetPoint := 'False'} : _ELIB.LCom_CommunicationFixed;   // instance of fb
+      Diagnostic { S7_SetPoint := 'False'} : _ELIB.LCom_typeDiagnostics;
       Busy : Bool;
       Status : Word;
       ReceivedLength : UDInt;
@@ -28,7 +37,6 @@ VERSION : 0.1
       PointerDataIn : UInt;   // Zeiger Empfangdaten zusammenbauen
       SendVersuche : Int;
       RecVersuche : Int;
-      LfdNrSend : Byte;
       LfdNrRec : Byte;
       CountSend {InstructionName := 'R_TRIG'; LibVersion := '1.0'} : R_TRIG;
       SendCycle {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
@@ -38,6 +46,11 @@ VERSION : 0.1
       TempBuffer : Array[0.._.DebugMaxReceiveDataSize] of Byte;
       TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
       Init : Bool := TRUE;
+   END_VAR
+
+   // Gesendete, aber noch nicht quittierte Telegramme. Nach einem Neustart werden sie erneut gesendet
+   VAR RETAIN
+      LfdNrSend : Byte;
       Window { S7_SetPoint := 'False'} : S_DebugWindowType;
    END_VAR
 
@@ -51,22 +64,24 @@ BEGIN
 	IF #Init THEN
 	    //connection parameter
 	    #ComParameter.connection.acceptUnknownPartner := TRUE;
-	    #ComParameter.connection.connectionID := W#16#0FFF;
+	    #ComParameter.connection.connectionID := #i_ConnectionID;
 	    #ComParameter.connection.comService := _.LCOM_TCP_CONNECTION;
-	    #ComParameter.connection.interfaceID := _."Local~PROFINET-Schnittstelle_1";
+	    #ComParameter.connection.interfaceID := #i_InterfaceID;
 	    #ComParameter.connection.isClient := FALSE;
 	    #ComParameter.connection.localPort := 5000;
 	    #ComParameter.connection.connectType := _.LCOM_CON_TYPE_IPV4;
-	    #LfdNrSend := 0;
 	    
-	    // Initialize window variables
-	    #Window.WindowSize := 15; // Configurable window size
-	    #Window.WindowBase := 0;
-	    #Window.WindowUsed := 0;
-	    FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
-	        #Window.WindowSlots[#UintTemp].InUse := FALSE;
-	        #Window.WindowSlots[#UintTemp].SendTime := T#0s;
-	    END_FOR;
+	    // Initialize window variables, but keep telegrams from before a restart
+	    IF #Window.WindowSize = 0 THEN
+	        #LfdNrSend := 0;
+	        #Window.WindowSize := 15; // Configurable window size
+	        #Window.WindowBase := 0;
+	        #Window.WindowUsed := 0;
+	        FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
+	            #Window.WindowSlots[#UintTemp].InUse := FALSE;
+	            #Window.WindowSlots[#UintTemp].SendTime := T#0s;
+	        END_FOR;
+	    END_IF;
 	    #Init := FALSE;
 	END_IF;
 	

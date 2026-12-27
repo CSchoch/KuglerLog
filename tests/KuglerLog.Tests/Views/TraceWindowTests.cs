@@ -503,6 +503,20 @@ public sealed class TraceWindowTests
     }
 
     [Fact]
+    public Task View_goes_back_with_the_clock_of_the_controller()
+    {
+        var entries = Entries(200);
+        return Test(entries, async (window, view) =>
+        {
+            window.ShowSignal("r_X");
+            window.cbWindow.SelectedIndex = 2; // 1 min
+            Assert.Equal(At(202), view.To);
+            entries.Add(LogEntry.Create(Start.AddSeconds(230), Start.AddSeconds(100), "", "r_X: 5", 3, EntryType.Controller, true));
+            await Wait.Until(() => view.To == At(103), "the time that was set back");
+        }, isLive: true, NoBookmarks());
+    }
+
+    [Fact]
     public Task Samples_are_read_when_they_are_shown() => Ui.Run(async () =>
     {
         TraceSamples Samples(int number) => new(Start.AddSeconds(number / 100), 1, (uint)number, 10,

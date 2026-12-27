@@ -67,6 +67,39 @@ public sealed class TraceDataTests
     }
 
     [Fact]
+    public void Message_before_the_first_one_of_the_controller_is_corrected_too()
+    {
+        var data = Build(App(0, "Verbunden mit 1.2.3.4:5000"), Data(1, "x: 1"), Data(2, "x: 2"));
+        Assert.Equal((At(0), At(2)), (data.Start, data.End));
+    }
+
+    [Fact]
+    public void Newest_time_is_that_of_the_last_arrivals()
+    {
+        LogEntry Entry(int second, int device) =>
+            LogEntry.Create(Start.AddSeconds(second), Start.AddSeconds(device), "", "x: 1", 3, EntryType.Controller, true);
+        long Newest(params LogEntry[] entries) => Build(entries).Newest;
+        Assert.Equal(Start.AddSeconds(3601).Ticks, Newest(Entry(0, 3600), Entry(1, 3601), Entry(2, 3599))); // sent again
+        Assert.Equal(Start.AddSeconds(21).Ticks, Newest(Entry(0, 3600), Entry(1, 3601), Entry(20, 20), Entry(21, 21))); // set back
+
+        var group = LogEntry.CreateSamples(Start.AddSeconds(22), "",
+            new TraceSamples(Start.AddSeconds(20), 1, 0, 1000, [new TraceSignalInfo("x", "", false)], [1, 2]), true).Samples!;
+        var data = TraceData.Build(new ListRows([Entry(0, 3600)], [group]), TestContext.Current.CancellationToken);
+        Assert.Equal((Start.AddSeconds(22).Ticks, Start.AddSeconds(3600).Ticks), (data.Newest, data.End));
+    }
+
+    [Fact]
+    public void Messages_are_corrected_by_the_samples_if_the_controller_sends_nothing_else()
+    {
+        TraceSamples Group(uint number, double arrived) => LogEntry.CreateSamples(Start.AddSeconds(arrived), "",
+            new TraceSamples(Start.AddSeconds(number) + Difference, 1, number, 1000, [new TraceSignalInfo("x", "", false)], [1, 2]), true).Samples!;
+        // The first group has waited in the controller
+        var rows = new ListRows([App(0, "Verbunden mit 1.2.3.4:5000"), App(5, "Meldung")], [Group(0, 5), Group(2, 5), Group(4, 6)]);
+        var data = TraceData.Build(rows, TestContext.Current.CancellationToken);
+        Assert.Equal((At(0), At(6)), (data.Start, data.End));
+    }
+
+    [Fact]
     public void Clock_that_was_set_back_gives_an_ordered_curve()
     {
         LogEntry Entry(int second, int device, string data) =>

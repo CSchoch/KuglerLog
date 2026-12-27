@@ -22,6 +22,8 @@ VERSION : 0.1
 // Aenderungsdatum  :
 //
 //----------------------------------------------------------------------------------------       
+// Hinweis          : KuglerLog erwartet das niederwertige Byte zuerst. Werte vor Serialize mit SWAP drehen.
+//
    VAR_INPUT 
       i_Text : String;
       i_DataType : Int;
@@ -37,6 +39,8 @@ VERSION : 0.1
 
 
 BEGIN
+	// Alarme verzögern, damit kein höher priorisierter OB dazwischen in den gleichen Puffereintrag schreibt
+	#IntReturn := DIS_AIRT();
 	#IntReturn := RD_LOC_T(#DateTime);
 	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataType := E_DebugDataType#DebugData;
 	DebuggingCom.Data.Data[DebuggingCom.Data.Index].DataSize := MIN(IN1 := #i_DataSize, IN2 := _.DebugDataLengthPureData);
@@ -47,6 +51,7 @@ BEGIN
 	DebuggingCom.Data.Data[DebuggingCom.Data.Index].Data := #i_Data;
 	DebuggingCom.Data.Index := (DebuggingCom.Data.Index + 1) MOD _.DebugBufferSize;
 	DebuggingCom.Data.Size := MIN(IN1 := DebuggingCom.Data.Size + 1,  IN2 :=(_.DebugBufferSize));
+	#IntReturn := EN_AIRT();
 END_FUNCTION
 END_NAMESPACE
 

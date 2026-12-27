@@ -51,7 +51,7 @@ public sealed class DecoderScriptService
           // i := GetDInt(Data, 3);
           // Result := Result + 'di_Test: ' + IntToStr(i) + #13#10;
 
-          // s := GetString(Data, 9, 10);
+          // s := GetString(Data, 7, 10);
           // Result := Result + 'str_Test: ' + s + #13#10;
 
           // e := GetReal(Data, 19);
