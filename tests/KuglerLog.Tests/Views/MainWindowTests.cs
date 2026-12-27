@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using KuglerLog.Models;
+using KuglerLog.Services;
 using KuglerLog.Tests.Support;
 using KuglerLog.ViewModels;
 using KuglerLog.Views;
@@ -449,6 +450,76 @@ public sealed class MainWindowTests : IDisposable
         Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Decoder…"));
         Assert.Empty(window.OwnedWindows);
         return editor.Task.Unwrap();
+    });
+
+    // ── Curves and saved logs ─────────────────────────────────────────────────
+
+    private static readonly DateTime Start = new(2026, 12, 24, 10, 0, 0);
+
+    private static LogEntry Entry(int second) => LogEntry.Create(Start.AddSeconds(second), Start.AddSeconds(second),
+        $"Nr. {second}", $"r_X: {second}\r\n", 3, EntryType.Controller, true);
+
+    [Fact]
+    public Task Curves_and_list_show_the_same_entry() => Test(async (window, vm) =>
+    {
+        for (int i = 0; i < 10; i++) vm.AddEntry(Entry(i));
+        await Wait.Until(() => vm.FilteredEntries.Count == 10, "entries");
+        Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Kurven…"));
+        var trace = window.OwnedWindows.OfType<TraceWindow>().Single();
+        await trace.FirstRead;
+        await Ui.Idle();
+        window.lvLog.SelectedIndex = 3;
+        Assert.Equal(Start.AddSeconds(3).Ticks, trace.view.Cursor1);
+
+        async Task ClickMessage(int second)
+        {
+            await Ui.Idle(); // the marks move when curves are added
+            var at = new Point(trace.view.PositionOf(Start.AddSeconds(second).Ticks), trace.view.MessageTrack.Top + 5);
+            trace.view.BeginDrag(at);
+            trace.view.EndDrag(at, second: false);
+        }
+        await ClickMessage(7);
+        Assert.Equal(7, window.lvLog.SelectedIndex);
+        vm.SearchText = "Nr. 1";
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "search");
+        await ClickMessage(5);
+        Assert.StartsWith("Der Eintrag ist in der Liste nicht sichtbar", vm.StatusText);
+        vm.SearchText = "";
+        await Wait.Until(() => vm.FilteredEntries.Count == 10, "search");
+
+        trace.btSignals.IsChecked = false;
+        Ui.Click(trace.btBookmark);
+        Ui.Click(trace.btSaveBookmark);
+        Assert.True(Assert.Single(vm.Bookmarks.All).IsFor(vm.FilteredEntries[5]));
+
+        // New values arrive while the window is open
+        long end = trace.view.To;
+        vm.AddEntry(Entry(60));
+        await Wait.Until(() => trace.view.To > end, "new value");
+
+        window.lvLog.SelectedIndex = 2;
+        Ui.DoubleClick(window.lvLog);
+        var data = window.OwnedWindows.OfType<DataDisplayWindow>().Single();
+        data.OpenMenu(1);
+        Ui.Click(data.miCurve);
+        Assert.Single(trace.lbValues.Items);
+        trace.Close();
+        data.Close();
+    });
+
+    [Fact]
+    public Task Saved_logs_are_opened_from_the_menu() => Test(async (window, vm) =>
+    {
+        new CsvExportService { LogFilePath = _log }.Write([Entry(1), Entry(2)]);
+        Ui.Click(window.btExtras);
+        var item = Ui.Item(window.extrasMenu.Items, "Protokolle öffnen…");
+        window.extrasMenu.IsOpen = false;
+        await SystemDialog.ChooseFile(() => Ui.Click(item), null);
+        await SystemDialog.ChooseFile(() => Ui.Click(item), _log);
+        var saved = Ui.App.Windows.OfType<SavedLogWindow>().Single();
+        await saved.Opened;
+        Assert.Equal(2, saved.lvLog.Items.Count);
+        saved.Close();
     });
 
     // ── USB and closing ───────────────────────────────────────────────────────

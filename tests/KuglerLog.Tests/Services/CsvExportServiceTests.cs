@@ -306,4 +306,53 @@ public sealed class CsvExportServiceTests : IDisposable
     [Fact]
     public void Default_file_is_in_the_documents() =>
         Assert.EndsWith(Path.Combine("KuglerLog", "Log.txt"), CsvExportService.DefaultLogFilePath());
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private string Mark(DateTime added, string comment = "") => _csv.SaveBookmark(new Bookmark(added, added, comment), isDeleted: false);
+
+    [Fact]
+    public void Bookmark_is_added_to_the_file_without_changing_its_day()
+    {
+        Write("a");
+        SetDay(_log, 1);
+        var changed = File.GetLastWriteTimeUtc(_log);
+        Assert.Equal("", Mark(Time, "Ventil; zu"));
+        Assert.Equal(changed, File.GetLastWriteTimeUtc(_log));
+        Assert.Equal(Header + Line("a") + "# Lesezeichen: 24.12.2026 10:20:31:456;24.12.2026 10:20:31:456;Ventil; zu\r\n", File.ReadAllText(_log));
+        Assert.True(_csv.StartNewDay()); // it is still the file of yesterday
+    }
+
+    [Fact]
+    public void Bookmark_goes_to_the_file_of_its_entry()
+    {
+        void WriteAt(DateTime time) => Assert.True(_csv.Write([LogEntry.Create(time, time, "x", "", 2, EntryType.Controller, true)]));
+        WriteAt(Time);
+        SetDay(_log, 1);
+        Assert.True(_csv.StartNewDay());
+        string older = _folder.File(Dated(1));
+        Assert.Equal("", Mark(Time, "gleich nach Mitternacht")); // there is no new file yet
+        WriteAt(Time.AddDays(1));
+        Assert.Equal("", Mark(Time.AddHours(1), "alt"));
+        Assert.Equal("", Mark(Time.AddDays(1), "neu"));
+        Assert.Equal("", Mark(Time.AddDays(-9), "davor"));
+
+        Assert.Equal(["gleich nach Mitternacht", "alt"], Comments(older));
+        Assert.Equal(["neu", "davor"], Comments(_log));
+
+        static string[] Comments(string path) =>
+            File.ReadLines(path).Where(l => l.StartsWith("# Lesezeichen")).Select(l => l.Split(';')[2]).ToArray();
+    }
+
+    [Fact]
+    public void Bookmark_that_cannot_be_saved_gives_the_reason()
+    {
+        Assert.Equal("Datei oder Ordner nicht gefunden", Mark(Time));
+        File.WriteAllText(_log, "Notiz\r\n"); // no entry
+        Assert.Equal("", Mark(Time));
+        using (new FileStream(_log, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal("Datei wird von einem anderen Programm verwendet", Mark(Time));
+        _csv.LogFilePath = "";
+        Assert.Equal("Kein Dateiname angegeben", Mark(Time));
+    }
 }
