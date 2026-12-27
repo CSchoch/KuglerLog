@@ -50,6 +50,8 @@ VERSION : 0.1
    END_VAR
 
    VAR 
+      Active : Bool;   // Aufzeichnung läuft
+      LostSamples : UDInt;   // Verlorene Abtastungen dieser Aufzeichnung
       Recording : UDInt;   // Nummer der Aufzeichnung
       SampleNumber : UDInt;   // Nummer der nächsten Abtastung
       CallCount : UInt;   // Aufrufe seit der letzten Abtastung
@@ -81,18 +83,18 @@ BEGIN
 	#q_Error := #i_Enable AND (#i_CycleTime = 0 OR LEN(#i_Signals[0].Name) = 0);
 	#Run := #i_Enable AND NOT #q_Error;
 	
-	IF #Run AND NOT #q_Active THEN
+	IF #Run AND NOT #Active THEN
 	    // Neue Aufzeichnung
 	    #Recording := #Recording + 1;
 	    #SampleNumber := 0;
 	    #CallCount := 0;
 	    #GroupCount := 0;
-	    #q_LostSamples := 0;
-	ELSIF NOT #Run AND #q_Active THEN
+	    #LostSamples := 0;
+	ELSIF NOT #Run AND #Active THEN
 	    // Angefangene Gruppe noch senden
 	    #Publish := #GroupCount > 0;
 	END_IF;
-	#q_Active := #Run;
+	#Active := #Run;
 	
 	IF #Run THEN
 	    IF #CallCount = 0 THEN
@@ -201,12 +203,15 @@ BEGIN
 	    #NextIndex := (#WriteIndex + 1) MOD _.DebugTraceBufferSize;
 	    IF #NextIndex = DebuggingCom.Trace.ReadIndex THEN
 	        // Puffer voll: Gruppe verwerfen, KuglerLog erkennt die Lücke an der Nummer der Abtastung
-	        #q_LostSamples := #q_LostSamples + INT_TO_UDINT(#GroupCount);
+	        #LostSamples := #LostSamples + INT_TO_UDINT(#GroupCount);
 	    ELSE
 	        DebuggingCom.Trace.WriteIndex := #NextIndex;
 	    END_IF;
 	    #GroupCount := 0;
 	END_IF;
+	
+	#q_Active := #Active;
+	#q_LostSamples := #LostSamples;
 END_FUNCTION_BLOCK
 END_NAMESPACE
 
