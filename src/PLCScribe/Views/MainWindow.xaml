@@ -34,6 +34,7 @@
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
             <RowDefinition Height="*"/>     <!-- log list -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
+            <RowDefinition Height="Auto"/>  <!-- what the filter hides -->
             <RowDefinition Height="Auto"/>  <!-- list follows or has stopped -->
             <RowDefinition Height="Auto"/>  <!-- result of the last action -->
         </Grid.RowDefinitions>
@@ -118,6 +119,10 @@
                             <ContextMenu x:Name="extrasMenu" Placement="Bottom">
                                 <MenuItem Header="Datum anzeigen" IsCheckable="True"
                                           IsChecked="{Binding Data.ShowDate, Source={StaticResource Proxy}}"/>
+                                <!-- Filled when it opens; the entry in it makes WPF show it as a submenu -->
+                                <MenuItem x:Name="miColumns" Header="Spalten" SubmenuOpened="MiColumns_SubmenuOpened">
+                                    <MenuItem/>
+                                </MenuItem>
                                 <Separator/>
                                 <MenuItem Header="Protokolle öffnen…" Click="MiOpenLogs_Click"/>
                                 <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
@@ -164,18 +169,15 @@
             <WrapPanel Margin="6,2,6,4">
                 <StackPanel Orientation="Horizontal" Margin="0,2,18,2">
                     <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
-                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="200"
                              Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
-                    <ComboBox x:Name="cbSearchScope"
-                              SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                              AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
-                        <ComboBoxItem Content="Alle"/>
-                        <ComboBoxItem Content="Hinzugefügt"/>
-                        <ComboBoxItem Content="Zeit"/>
-                        <ComboBoxItem Content="Text"/>
-                        <ComboBoxItem Content="Typ"/>
-                    </ComboBox>
+                    <Button x:Name="btPrevious" Tag="M 0 5 L 4 0 L 8 5 Z" Style="{StaticResource ArrowButton}" Click="BtPrevious_Click"
+                            ToolTip="Vorheriger Treffer (Umschalt+F3)" AutomationProperties.Name="Vorheriger Treffer"/>
+                    <Button x:Name="btNext" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ArrowButton}" Click="BtNext_Click"
+                            ToolTip="Nächster Treffer (F3)" AutomationProperties.Name="Nächster Treffer"/>
+                    <CheckBox x:Name="cbOnlyMatches" Content="Nur Treffer anzeigen" IsChecked="{Binding OnlyMatches}"
+                              Margin="10,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                              ToolTip="Aus: Alle Einträge bleiben sichtbar, die Pfeile gehen von Treffer zu Treffer"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="5,2,0,2">
                     <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource FilterCheckBox}"/>
@@ -185,25 +187,6 @@
                     <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource FilterCheckBox}"/>
                 </StackPanel>
             </WrapPanel>
-
-            <!-- What the filter hides; takes no space while everything is visible -->
-            <Border x:Name="filterBar" Padding="6,2">
-                <Border.Style>
-                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <DockPanel>
-                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
-                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen und die Suche leeren"/>
-                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
-                </DockPanel>
-            </Border>
         </StackPanel>
 
         <!-- ── Log list ─────────────────────────────────────────────────── -->
@@ -221,15 +204,18 @@
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
                   IsKeyboardFocusWithinChanged="LvLog_IsKeyboardFocusWithinChanged"
                   IsTextSearchEnabled="False"
+                  KeyboardNavigation.TabNavigation="Local"
+                  ItemsPanel="{StaticResource LogRows}"
+                  ContextMenuOpening="LvLog_ContextMenuOpening"
                   PreviewTextInput="LvLog_PreviewTextInput"
                   PreviewKeyDown="LvLog_PreviewKeyDown"
                   PreviewMouseDown="LvLog_PreviewMouseDown"
                   SelectionChanged="LvLog_SelectionChanged"
-                  SizeChanged="LvLog_SizeChanged"
-                  MouseDoubleClick="LvLog_MouseDoubleClick">
+                    MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>
-                <GridView>
+                <GridView ColumnHeaderTemplate="{StaticResource FilterHeader}"
+                          ColumnHeaderContainerStyle="{StaticResource FilterHeaderContainer}">
                     <GridView.ColumnHeaderContextMenu>
                         <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
                     </GridView.ColumnHeaderContextMenu>
@@ -239,7 +225,7 @@
                     <GridViewColumn Header="Zeit"
                                     DisplayMemberBinding="{Binding DeviceTimeFormatted}"
                                     Width="150"/>
-                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <!-- Takes the remaining width, see LogListColumns -->
                     <GridViewColumn x:Name="colText" Header="Text"
                                     Width="280">
                         <GridViewColumn.CellTemplate>
@@ -268,6 +254,8 @@
             <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
                 <ContextMenu Closed="ListMenu_Closed">
+                    <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
+                    <Separator/>
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
                               IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
@@ -333,8 +321,33 @@
                     HorizontalAlignment="Center" Margin="0,8,0,0"/>
         </StackPanel>
 
+        <!-- Below the list, so that the filter boxes in the headers don't move while the user types -->
+        <StackPanel Grid.Row="3">
+            <TextBlock x:Name="tbFilterError" Style="{StaticResource FilterError}" Text="{Binding Columns.ErrorText, NotifyOnTargetUpdated=True}"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite"/>
+
+            <!-- What the filter hides; takes no space while everything is visible -->
+            <Border x:Name="filterBar" Padding="6,2">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen, Suche und Filterfelder leeren"/>
+                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+
         <!-- Whether the list follows the new entries; the button is there while it has stopped -->
-        <DockPanel Grid.Row="3" Margin="6,2,6,3">
+        <DockPanel Grid.Row="4" Margin="6,2,6,3">
             <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
                     Visibility="Hidden" Click="BtNewest_Click"/>
             <TextBlock x:Name="tbFollow" Text="Anzeige folgt den neuesten Einträgen." Margin="5,0,0,0"
@@ -343,7 +356,7 @@
         </DockPanel>
 
         <!-- ── Result of the last action ───────────────────────────────── -->
-        <TextBlock Grid.Row="4" Margin="11,0,11,4" TextWrapping="Wrap"
+        <TextBlock Grid.Row="5" Margin="11,0,11,4" TextWrapping="Wrap"
                    Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
                    Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
             <TextBlock.Style>

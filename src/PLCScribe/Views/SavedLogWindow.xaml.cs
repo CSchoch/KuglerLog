@@ -21,24 +21,85 @@ public partial class SavedLogWindow : Window
         InitializeComponent();
         DataContext = _vm;
         if (paths.Count == 1) ((GridView)lvLog.View).Columns.Remove(colFile);
+        _columns = new LogListColumns(lvLog, colText, _vm.Columns, _vm.FindFieldsAsync);
+        _columns.FilterCompleted += () => _ = _vm.ApplyFilterAsync();
+        _columns.LeftFilter      += FocusEntries;
         Closed += (_, _) => _vm.Dispose();
         Opened = _vm.OpenAsync(paths);
     }
 
-    private void LvLog_SizeChanged(object sender, SizeChangedEventArgs e)
+    // ── Columns and their filters ─────────────────────────────────────────────
+
+    private readonly LogListColumns _columns;
+    internal LogListColumns Columns => _columns;
+
+    private void ColumnMenu_Opened(object sender, RoutedEventArgs e) => _columns.FillMenu(columnMenu);
+
+    private void LvLog_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        const double border = 16, minimum = 100; // as in the main window
-        double others = ((GridView)lvLog.View).Columns.Where(c => c != colText).Sum(c => c.Width);
-        colText.Width = Math.Max(minimum, lvLog.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - border);
+        if (!LogListColumns.IsInHeader(e.OriginalSource)) miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+    }
+
+    private void MiFilterValue_Click(object sender, RoutedEventArgs e) => _columns.FilterByValue();
+
+    /// <summary>Gives the focus from a filter box to the selected entry.</summary>
+    private void FocusEntries()
+    {
+        if (lvLog.SelectedIndex < 0 && lvLog.Items.Count > 0) lvLog.SelectedIndex = 0;
+        if (lvLog.SelectedIndex < 0) return;
+        lvLog.ScrollIntoView(lvLog.SelectedItem);
+        lvLog.UpdateLayout();
+        (lvLog.ItemContainerGenerator.ContainerFromIndex(lvLog.SelectedIndex) as ListViewItem)?.Focus();
+    }
+
+    // ── Search ────────────────────────────────────────────────────────────────
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            tbSearch.Focus();
+            tbSearch.SelectAll();
+        }
+        else if (e.Key == Key.F3) _ = GoToMatchAsync(forward: Keyboard.Modifiers != ModifierKeys.Shift);
+        else if (e.Key == Key.Enter && tbSearch.IsKeyboardFocused) _ = GoToMatchAsync(forward: true);
+        else if (e.Key == Key.Escape && tbSearch.IsKeyboardFocused && _vm.SearchText != "")
+        {
+            _vm.SearchText = "";
+            _ = _vm.ApplyFilterAsync();
+        }
+        else return;
+        e.Handled = true;
+    }
+
+    private void BtNext_Click(object sender, RoutedEventArgs e) => _ = GoToMatchAsync(forward: true);
+    private void BtPrevious_Click(object sender, RoutedEventArgs e) => _ = GoToMatchAsync(forward: false);
+
+    private async Task GoToMatchAsync(bool forward)
+    {
+        if (_vm.SearchText == "")
+        {
+            tbSearch.Focus();
+            return;
+        }
+        await _vm.CompleteFilterAsync();
+        int index = _vm.FindMatch(lvLog.SelectedIndex, forward);
+        if (index < 0) return; // the line below the list shows the number of matches
+        lvLog.SelectedIndex = index;
+        lvLog.ScrollIntoView(lvLog.SelectedItem);
     }
 
     // ── Data window ───────────────────────────────────────────────────────────
 
-    private void LvLog_MouseDoubleClick(object sender, MouseButtonEventArgs e) => ShowData();
+    private void LvLog_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!LogListColumns.IsInHeader(e.OriginalSource)) ShowData();
+    }
 
     private void LvLog_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter) return;
+        if (e.Key != Key.Enter || LogListColumns.IsInHeader(e.OriginalSource)) return;
         ShowData();
         e.Handled = true;
     }

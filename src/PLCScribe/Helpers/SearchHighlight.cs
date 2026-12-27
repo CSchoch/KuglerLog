@@ -39,6 +39,9 @@ public static class SearchHighlight
             return;
         }
 
+        // The first access to Inlines lays out the whole window at once if the block was shown before,
+        // but not if it has to be measured anyway. While the list fills its rows, that would fail.
+        block.InvalidateMeasure();
         block.Inlines.Clear();
         int position = 0;
         for (; match >= 0; match = text.IndexOf(search, position, StringComparison.OrdinalIgnoreCase))

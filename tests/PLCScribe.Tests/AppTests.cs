@@ -44,9 +44,6 @@ public sealed class AppTests : IDisposable
         var invert = new InvertBoolConverter();
         Assert.Equal(false, invert.Convert(true, typeof(bool), null!, culture));
         Assert.Equal(true, invert.ConvertBack(false, typeof(bool), null!, culture));
-        var toInt = new EnumToIntConverter();
-        Assert.Equal(3, toInt.Convert(SearchScope.Text, typeof(int), null!, culture));
-        Assert.Equal(SearchScope.Text, toInt.ConvertBack(3, typeof(SearchScope), null!, culture));
     }
 
     [Fact]

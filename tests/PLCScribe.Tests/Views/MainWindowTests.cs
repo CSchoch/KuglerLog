@@ -336,13 +336,13 @@ public sealed class MainWindowTests : IDisposable
     {
         var columns = ((GridView)window.lvLog.View).Columns;
         string[] all = ["Hinzugefügt", "Zeit", "Text", "Daten", "Typ"];
-        string[] Visible() => columns.Select(c => (string)c.Header).ToArray();
+        string[] Visible() => columns.Select(c => c.Header.ToString()!).ToArray();
 
         async Task Toggle(string header)
         {
             window.columnMenu.IsOpen = true;
             await Ui.Idle();
-            Assert.Equal(all, window.columnMenu.Items.Cast<MenuItem>().Select(i => (string)i.Header));
+            Assert.Equal([.. all, "Werte aus den Daten", "Filterfelder anzeigen"], window.columnMenu.Items.OfType<MenuItem>().Select(i => (string)i.Header));
             var item = Ui.Item(window.columnMenu.Items, header);
             Assert.Equal(Visible().Contains(header), item.IsChecked);
             Assert.Equal(Visible() is not [var last] || last != header, item.IsEnabled); // one has to stay
@@ -364,6 +364,174 @@ public sealed class MainWindowTests : IDisposable
         await Toggle("Daten");
         await Toggle("Hinzugefügt");
         Assert.Equal(all, Visible());
+    });
+
+    private static TextBox FilterBox(Window window, string column) =>
+        Ui.Find<TextBox>(window, t => t.DataContext is LogColumn c && c.Name == column);
+
+    private static async Task AddValues(MainViewModel vm, params int[] values)
+    {
+        foreach (int value in values)
+            vm.AddEntry(LogEntry.Create(DateTime.Now, DateTime.Now, $"Wiegen {value}", $"r_X: {value}\r\n", 3, EntryType.Controller, false));
+        await Ui.Idle();
+    }
+
+    [Fact]
+    public Task Decoded_field_becomes_a_column_with_a_filter() => Test(async (window, vm) =>
+    {
+        async Task<MenuItem> Fields()
+        {
+            Ui.Click(window.btExtras);
+            window.miColumns.IsSubmenuOpen = true;
+            await Ui.Idle();
+            return Ui.Item(window.miColumns.Items, "Werte aus den Daten");
+        }
+        string[] Visible() => ((GridView)window.lvLog.View).Columns.Select(c => c.Header.ToString()!).ToArray();
+
+        Assert.Equal("Noch keine Werte im Format „Name: Wert“", ((MenuItem)(await Fields()).Items[0]!).Header);
+        window.extrasMenu.IsOpen = false;
+        await AddValues(vm, 5, 15, 25);
+
+        var fields = await Fields();
+        fields.IsSubmenuOpen = true; // must not fill the menu again
+        await Ui.Idle();
+        Assert.Same(fields, Ui.Item(window.miColumns.Items, "Werte aus den Daten"));
+        Ui.Click(Ui.Item(fields.Items, "r__X"));
+        window.extrasMenu.IsOpen = false;
+        await Ui.Idle();
+        Assert.Equal(["Hinzugefügt", "Zeit", "Text", "Daten", "r_X", "Typ"], Visible());
+        Ui.Find<TextBlock>(window.lvLog, t => t.Text == "25"); // the value in its cell
+
+        FilterBox(window, "r_X").Text = ">10";
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "filter");
+        Assert.Equal("2 von 3 Einträgen sichtbar: r_X „>10“", vm.FilterInfo);
+        window.lvLog.SelectAll();
+        Ui.WithCtrl(() => Ui.Press(window.lvLog, Key.C));
+        Assert.Equal("2 Zeilen kopiert", vm.StatusText);
+
+        // A hidden column takes its filter along
+        Ui.Click(Ui.Item((await Fields()).Items, "r__X"));
+        window.extrasMenu.IsOpen = false;
+        await Wait.Until(() => vm.FilteredEntries.Count == 3, "no filter");
+        Assert.DoesNotContain("r_X", Visible());
+    });
+
+    [Fact]
+    public Task Filter_boxes_work_with_the_keyboard_and_can_be_hidden() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 20);
+        var box = FilterBox(window, "Text");
+        box.Focus();
+        Assert.False(Ui.Type(box, "1")); // the box gets the text, the list doesn't jump
+        Assert.Equal(Visibility.Collapsed, window.jumpBar.Visibility);
+        Assert.False(Ui.Press(box, Key.A));
+        box.Text = "Nr. 1";
+        Assert.True(Ui.Press(box, Key.Enter)); // at once
+        await Wait.Until(() => vm.FilteredEntries.Count == 11, "filter");
+        Assert.True(Ui.Press(box, Key.Up)); // selects no entry
+        Assert.Equal(-1, window.lvLog.SelectedIndex);
+        Ui.DoubleClick(box);
+        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+
+        Assert.True(Ui.Press(box, Key.Down));
+        Assert.Equal(10, window.lvLog.SelectedIndex);
+        Assert.False(box.IsKeyboardFocused);
+        box.Focus();
+        Assert.True(Ui.Press(box, Key.Escape));
+        Assert.Equal("", box.Text);
+        await Wait.Until(() => vm.FilteredEntries.Count == 20, "all entries");
+        Assert.False(Ui.Press(box, Key.Escape));
+
+        box.Text = "2";
+        void ToggleBoxes()
+        {
+            window.columnMenu.IsOpen = true;
+            Ui.Click(Ui.Item(window.columnMenu.Items, "Filterfelder anzeigen"));
+            window.columnMenu.IsOpen = false;
+        }
+        ToggleBoxes();
+        Assert.False(box.IsVisible);
+        Assert.Equal("", box.Text); // no filter works unseen
+        ToggleBoxes();
+        await Ui.Idle();
+        Assert.True(box.IsVisible);
+    });
+
+    [Fact]
+    public Task Value_of_a_cell_can_be_filtered() => Test(async (window, vm) =>
+    {
+        await AddValues(vm, 5, 15, 25);
+        vm.Columns.AreVisible = false;
+        var columns = ((GridView)window.lvLog.View).Columns;
+        double X(int column) => columns.Take(column).Sum(c => c.ActualWidth) + 5;
+        var entry = vm.FilteredEntries[1];
+        var list  = window.Columns;
+
+        Assert.False(list.PrepareFilter(null, 5)); // no entry
+        Assert.False(list.PrepareFilter(entry, X(3))); // "Daten" has many values
+        Assert.False(list.PrepareFilter(entry, 10_000)); // behind the last column
+        Ui.Click(window.miFilterValue);
+        Assert.False(vm.Columns.AreVisible);
+
+        Assert.True(list.PrepareFilter(entry, X(2)));
+        Ui.Click(window.miFilterValue);
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "text");
+        Assert.True(vm.Columns.AreVisible);
+        Assert.Equal("Wiegen 15", vm.Columns["Text"].FilterText);
+
+        vm.Columns.Clear();
+        Assert.True(list.PrepareFilter(entry, -1)); // with the keyboard
+        Assert.True(list.PrepareFilter(entry, X(0)));
+        Ui.Click(window.miFilterValue);
+        Assert.Equal(entry.AddedFormatted[..8], vm.Columns["Hinzugefügt"].FilterText); // the same second
+        Assert.True(list.PrepareFilter(entry, X(4)));
+        Ui.Click(window.miFilterValue);
+        Assert.Equal("Steuerung", vm.Columns["Typ"].FilterText);
+        var field = vm.Columns.AddField("r_X");
+        Assert.Equal("=15", field.FilterTextFor(entry));
+        Assert.Equal("", vm.Columns.AddField("r_Y").FilterTextFor(entry));
+    });
+
+    [Fact]
+    public Task Arrows_go_from_match_to_match() => Test(async (window, vm) =>
+    {
+        await AddMessages(vm, 200);
+        Ui.Click(window.btNext); // nothing to search yet
+        Assert.True(window.tbSearch.IsKeyboardFocused);
+        window.cbOnlyMatches.IsChecked = false;
+        window.tbSearch.Text = "Nr. 15";
+        Ui.Click(window.btNext);
+        Assert.Equal(14, window.lvLog.SelectedIndex);
+        Assert.True(vm.IsListInUse());
+        Assert.True(Ui.Press(window.tbSearch, Key.F3));
+        Assert.Equal(149, window.lvLog.SelectedIndex);
+        Assert.True(Ui.Press(window.tbSearch, Key.Enter));
+        Assert.Equal(150, window.lvLog.SelectedIndex);
+        Ui.Click(window.btPrevious);
+        Ui.Click(window.btPrevious);
+        Assert.Equal(14, window.lvLog.SelectedIndex);
+        Assert.True(window.tbSearch.IsKeyboardFocused); // to go on typing
+        window.tbSearch.Text = "fehlt";
+        Ui.Click(window.btNext);
+        Assert.Equal("„fehlt“ nicht gefunden", vm.StatusText);
+        Assert.Equal(14, window.lvLog.SelectedIndex);
+    });
+
+    [Fact]
+    public Task Marks_do_not_disturb_the_list_while_it_fills_its_rows() => Test(async (window, vm) =>
+    {
+        vm.OnlyMatches = false;
+        await AddMessages(vm, 300, "Achse");
+        await AddMessages(vm, 300, "Wiegen");
+        vm.SearchText = "Wiegen"; // rows that were shown without a mark get one while scrolling
+        await Wait.Until(() => vm.HighlightText == "Wiegen", "search");
+        for (int offset = 0; offset < 600; offset += 37)
+        {
+            Scroller(window).ScrollToVerticalOffset(offset);
+            window.UpdateLayout();
+        }
+        await Ui.Idle();
+        Assert.Empty(Ui.Errors);
     });
 
     [Fact]
@@ -430,7 +598,7 @@ public sealed class MainWindowTests : IDisposable
         Ui.DoubleClick(window.lvLog); // nothing selected
         window.lvLog.SelectedIndex = 0;
         Ui.DoubleClick(window.lvLog); // no data
-        Assert.Null(DataWindow());
+        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
 
         window.lvLog.SelectedIndex = 1;
         Ui.DoubleClick(window.lvLog);
@@ -443,7 +611,7 @@ public sealed class MainWindowTests : IDisposable
 
         DataWindow()!.Close();
         window.lvLog.SelectedIndex = 1;
-        Assert.Null(DataWindow());
+        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
     });
 
     // ── Menus and buttons ─────────────────────────────────────────────────────
@@ -454,8 +622,8 @@ public sealed class MainWindowTests : IDisposable
         window.tbIp.Text = "10.0.0.1";
         window.tbPort.Text = "1234";
         window.tbSearch.Text = "abc";
-        window.cbSearchScope.SelectedIndex = 3;
-        Assert.Equal(("10.0.0.1", "1234", "abc", SearchScope.Text), (vm.IpAddress, vm.Port, vm.SearchText, vm.SearchScope));
+        window.cbOnlyMatches.IsChecked = false;
+        Assert.Equal(("10.0.0.1", "1234", "abc", false), (vm.IpAddress, vm.Port, vm.SearchText, vm.OnlyMatches));
 
         var menu = window.lvLog.ContextMenu!;
         menu.IsOpen = true;

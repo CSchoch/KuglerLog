@@ -50,13 +50,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // ── Search / filter state ─────────────────────────────────────────────────
 
     [ObservableProperty] private string _searchText = "";
-    [ObservableProperty] private SearchScope _searchScope = SearchScope.All;
+
+    /// <summary>True if the search hides all other entries, false if it only marks its matches.</summary>
+    [ObservableProperty] private bool _onlyMatches = true;
+    public ColumnFilters Columns { get; } = new();
+
     [ObservableProperty] private bool _filterController = true;
     [ObservableProperty] private bool _filterBinary; // raw telegram bytes, hidden as in Delphi
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
 
-    /// <summary>Search text to mark in the "Text" column; empty if that column is not searched.</summary>
+    /// <summary>Text to mark in the "Text" column: the search, or the filter of that column.</summary>
     [ObservableProperty] private string _highlightText = "";
 
     /// <summary>How many entries are visible and what hides the others; empty if nothing is hidden.</summary>
@@ -157,6 +161,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // Search debounce (500ms)
         _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _searchDebounceTimer.Tick += (_, _) => _ = ApplyFilterAsync();
+        Columns.Changed += FilterSoon;
 
         // TCP events
         _tcp.EntryReceived           += OnEntryReceived;
@@ -180,13 +185,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Property change hooks ─────────────────────────────────────────────────
 
-    partial void OnSearchTextChanged(string value)
+    partial void OnSearchTextChanged(string value) => FilterSoon();
+
+    /// <summary>Filters when the user pauses typing.</summary>
+    private void FilterSoon()
     {
+        _currentFilter = null;
         _searchDebounceTimer.Stop();
         _searchDebounceTimer.Start();
     }
 
-    partial void OnSearchScopeChanged(SearchScope value)   => _ = ApplyFilterAsync();
+    partial void OnOnlyMatchesChanged(bool value)          => _ = ApplyFilterAsync();
     partial void OnFilterControllerChanged(bool value)     => _ = ApplyFilterAsync();
     partial void OnFilterBinaryChanged(bool value)         => _ = ApplyFilterAsync();
     partial void OnFilterAppChanged(bool value)            => _ = ApplyFilterAsync();
@@ -384,6 +393,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         bool trimmed = false;
         IsListEmpty  = false;
+        // Details of the program itself, such as an error report, have no fields
+        if (entry.HasData && entry.EntryType.HasFlag(EntryType.Controller)) DataFields.AddNames(entry.Data, _fieldNames);
         // Single lock covers both Add and the memory guard to avoid TOCTOU
         lock (_allEntriesLock)
         {
@@ -444,15 +455,39 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // ── Filtering ─────────────────────────────────────────────────────────────
 
-    private EntryFilter CurrentFilter() =>
-        new(FilterController, FilterBinary, FilterApp, FilterError, SearchText, SearchScope);
+    private EntryFilter? _currentFilter; // null after a change
+
+    /// <summary>What the list shows.</summary>
+    private EntryFilter CurrentFilter() => _currentFilter ??=
+        new(FilterController, FilterBinary, FilterApp, FilterError, OnlyMatches ? SearchText : "", Columns.Active);
+
+    /// <summary>
+    /// Next or previous entry in the visible list that contains the search text, continuing at the
+    /// other end. Returns -1 if there is none.
+    /// </summary>
+    public int FindMatch(int from, bool forward)
+    {
+        var search = new EntryFilter(true, true, true, true, SearchText, []);
+        int count  = FilteredEntries.Count;
+        if (from < 0) from = forward ? -1 : count;
+        for (int n = 1; n <= count; n++)
+        {
+            int i = ((from + (forward ? n : -n)) % count + count) % count;
+            if (search.Matches(FilteredEntries[i])) return i;
+        }
+        return -1;
+    }
+
+    /// <summary>Field names that the decoded data has contained since the start of the program.</summary>
+    public IReadOnlyCollection<string> FieldNames => _fieldNames;
+    private readonly HashSet<string> _fieldNames = [];
 
     /// <summary>Shows everything again. Raw telegrams stay as they are, because they are hidden by default.</summary>
     [RelayCommand]
     private void ResetFilter()
     {
         FilterController = FilterApp = FilterError = true;
-        SearchScope      = SearchScope.All;
+        Columns.Clear();
         ClearSearch();
     }
 
@@ -486,18 +521,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var reasons = new List<string>();
         if (hiddenTypes.Count > 0) reasons.Add("ohne " + string.Join(", ", hiddenTypes));
-        if (SearchText != "")
-        {
-            string column = SearchScope switch
-            {
-                SearchScope.Added => " in Hinzugefügt",
-                SearchScope.Time  => " in Zeit",
-                SearchScope.Text  => " in Text",
-                SearchScope.Type  => " in Typ",
-                _                 => ""
-            };
-            reasons.Add($"Suche „{SearchText}“{column}");
-        }
+        if (OnlyMatches && SearchText != "") reasons.Add($"Suche „{SearchText}“");
+        reasons.AddRange(Columns.Descriptions);
 
         int visible = FilteredEntries.Count, all = ListCount;
         FilterInfo  = reasons.Count == 0 ? ""
@@ -507,13 +532,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
               + (all == 1 ? "1 Eintrag ist ausgeblendet." : $"{all.ToString("N0", German)} Einträge sind ausgeblendet.");
     }
 
-    private async Task ApplyFilterAsync()
+    public async Task ApplyFilterAsync()
     {
         _searchDebounceTimer.Stop();
         _filterCts?.Cancel();
         _filterCts = new CancellationTokenSource();
         var token   = _filterCts.Token;
+        _currentFilter = null;
+        Columns.ShowErrors();
         var filter  = CurrentFilter();
+        string mark = SearchText != "" ? SearchText : Columns.SearchedText;
         var arrived = _arrivedWhileFiltering = new List<LogEntry>();
 
         List<LogEntry> snapshot;
@@ -540,7 +568,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             if (token.IsCancellationRequested) return; // replaced by a newer filter or cleared
             _arrivedWhileFiltering = null;
-            HighlightText = filter.Scope is SearchScope.All or SearchScope.Text ? filter.Search : "";
+            HighlightText = mark;
             FilteredEntries.ReplaceAll(filtered.Concat(arrived.Where(filter.Matches)));
             UpdateFilterInfo();
         });

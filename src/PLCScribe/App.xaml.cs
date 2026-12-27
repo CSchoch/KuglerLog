@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
-using PLCScribe.Models;
 using PLCScribe.ViewModels;
 using PLCScribe.Views;
 
@@ -45,16 +44,6 @@ public sealed class InvertBoolConverter : IValueConverter
 
     public object ConvertBack(object value, Type t, object p, CultureInfo c) =>
         value is bool b && !b;
-}
-
-/// <summary>Converts a SearchScope enum value to/from a ComboBox SelectedIndex.</summary>
-public sealed class EnumToIntConverter : IValueConverter
-{
-    public object Convert(object value, Type t, object p, CultureInfo c) =>
-        (int)value;
-
-    public object ConvertBack(object value, Type t, object p, CultureInfo c) =>
-        (SearchScope)(int)value;
 }
 
 /// <summary>

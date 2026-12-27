@@ -13,8 +13,6 @@
         <!-- Inline value converters defined in code-behind -->
         <local:InvertBoolConverter x:Key="InvertBoolConverter"
                                    xmlns:local="clr-namespace:PLCScribe"/>
-        <local:EnumToIntConverter  x:Key="EnumToIntConverter"
-                                   xmlns:local="clr-namespace:PLCScribe"/>
       </ResourceDictionary>
     </Application.Resources>
 </Application>

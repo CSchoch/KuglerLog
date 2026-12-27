@@ -1,6 +1,7 @@
 <Window x:Class="PLCScribe.Views.SavedLogWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:helpers="clr-namespace:PLCScribe.Helpers"
         Title="{Binding Title}"
         Width="1000" Height="600" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -8,26 +9,25 @@
         <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
             <StackPanel Orientation="Horizontal" Margin="6">
                 <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
-                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="200"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="cbSearchScope"
-                          SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                          AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
-                    <ComboBoxItem Content="Alle"/>
-                    <ComboBoxItem Content="Hinzugefügt"/>
-                    <ComboBoxItem Content="Zeit"/>
-                    <ComboBoxItem Content="Text"/>
-                    <ComboBoxItem Content="Typ"/>
-                </ComboBox>
+                <Button x:Name="btPrevious" Tag="M 0 5 L 4 0 L 8 5 Z" Style="{StaticResource ArrowButton}" Click="BtPrevious_Click"
+                        ToolTip="Vorheriger Treffer (Umschalt+F3)" AutomationProperties.Name="Vorheriger Treffer"/>
+                <Button x:Name="btNext" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ArrowButton}" Click="BtNext_Click"
+                        ToolTip="Nächster Treffer (F3)" AutomationProperties.Name="Nächster Treffer"/>
+                <CheckBox x:Name="cbOnlyMatches" Content="Nur Treffer anzeigen" IsChecked="{Binding OnlyMatches}"
+                          Margin="10,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                          ToolTip="Aus: Alle Einträge bleiben sichtbar, die Pfeile gehen von Treffer zu Treffer"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="6">
-                <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" VerticalAlignment="Center" Margin="0,0,12,0"
+                <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"
                           Visibility="{Binding HasBinary, Converter={StaticResource BoolToVisConverter}}"
                           ToolTip="Auch die Abtastwerte der Kurven als Einträge zeigen"/>
-                <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" Margin="0,0,12,0"/>
-                <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
+                <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
+                <Button x:Name="btResetFilter" Content="_Zurücksetzen" Style="{StaticResource BarButton}" Command="{Binding ResetFilterCommand}"
+                        ToolTip="Alle Einträge zeigen, Suche und Filterfelder leeren"/>
                 <Button x:Name="btTrace" Content="_Kurven…" Style="{StaticResource BarButton}" Click="BtTrace_Click"
                         IsEnabled="{Binding IsOpen}" ToolTip="Werte aus den Daten als Kurven anzeigen"/>
             </StackPanel>
@@ -49,6 +49,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <TextBlock x:Name="tbFilterError" Style="{StaticResource FilterError}" Text="{Binding Columns.ErrorText}" Margin="0,0,0,4"/>
             <TextBlock x:Name="tbStatus" Text="{Binding StatusText}" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
 
@@ -61,16 +62,30 @@
                   ScrollViewer.IsDeferredScrollingEnabled="True"
                   SelectionMode="Single"
                   IsTextSearchEnabled="False"
+                  KeyboardNavigation.TabNavigation="Local"
+                  ItemsPanel="{StaticResource LogRows}"
+                  ContextMenuOpening="LvLog_ContextMenuOpening"
                   PreviewKeyDown="LvLog_PreviewKeyDown"
                   SelectionChanged="LvLog_SelectionChanged"
-                  SizeChanged="LvLog_SizeChanged"
-                  MouseDoubleClick="LvLog_MouseDoubleClick">
+                    MouseDoubleClick="LvLog_MouseDoubleClick">
             <ListView.View>
-                <GridView>
+                <GridView ColumnHeaderTemplate="{StaticResource FilterHeader}"
+                          ColumnHeaderContainerStyle="{StaticResource FilterHeaderContainer}">
+                    <GridView.ColumnHeaderContextMenu>
+                        <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened"/>
+                    </GridView.ColumnHeaderContextMenu>
                     <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding AddedFormatted}" Width="160"/>
                     <GridViewColumn Header="Zeit" DisplayMemberBinding="{Binding DeviceTimeFormatted}" Width="160"/>
-                    <!-- Takes the remaining width, see FitTextColumn -->
-                    <GridViewColumn x:Name="colText" Header="Text" DisplayMemberBinding="{Binding Text}" Width="280"/>
+                    <!-- Takes the remaining width, see LogListColumns -->
+                    <GridViewColumn x:Name="colText" Header="Text" Width="280">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock TextTrimming="CharacterEllipsis"
+                                           helpers:SearchHighlight.Text="{Binding Text}"
+                                           helpers:SearchHighlight.Search="{Binding DataContext.HighlightText, RelativeSource={RelativeSource AncestorType=ListView}}"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                     <GridViewColumn Header="Daten" Width="76">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
@@ -84,6 +99,11 @@
                     <GridViewColumn x:Name="colFile" Header="Datei" DisplayMemberBinding="{Binding File}" Width="140"/>
                 </GridView>
             </ListView.View>
+            <ListView.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
+                </ContextMenu>
+            </ListView.ContextMenu>
         </ListView>
     </DockPanel>
 </Window>

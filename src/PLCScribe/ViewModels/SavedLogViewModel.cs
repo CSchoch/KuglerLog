@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using PLCScribe.Helpers;
 using PLCScribe.Models;
 using PLCScribe.Services;
@@ -39,24 +40,38 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
     [ObservableProperty] private VirtualRows<SavedLogRow>? _rows;
 
     [ObservableProperty] private string _searchText = "";
-    [ObservableProperty] private SearchScope _searchScope = SearchScope.All;
+    [ObservableProperty] private bool _onlyMatches = true;
     [ObservableProperty] private bool _filterController = true;
     [ObservableProperty] private bool _filterBinary; // groups of samples would fill the list
     [ObservableProperty] private bool _hasBinary;
     [ObservableProperty] private bool _filterApp = true;
     [ObservableProperty] private bool _filterError = true;
 
+    public ColumnFilters Columns { get; } = new();
+
+    /// <summary>Text to mark in the "Text" column.</summary>
+    [ObservableProperty] private string _highlightText = "";
+
+    /// <summary>True if a search or a filter is set, except for the samples that are hidden at first.</summary>
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(ResetFilterCommand))] private bool _isFiltered;
+
     private readonly DispatcherTimer _searchDelay = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly CancellationTokenSource _closed = new();
     private CancellationTokenSource _filterRun = new();
     private int[]? _visible; // rows that match the filter, null = all
+    private int[]? _matches; // rows that contain the search text while the others are shown too
+    private Task<HashSet<string>>? _fieldNames;
 
     public SavedLog? Log { get; private set; }
 
     /// <summary>Bookmarks in the opened files; null until they are open.</summary>
     public BookmarkList? Bookmarks { get; private set; }
 
-    public SavedLogViewModel() => _searchDelay.Tick += (_, _) => _ = ApplyFilterAsync();
+    public SavedLogViewModel()
+    {
+        _searchDelay.Tick += (_, _) => _ = ApplyFilterAsync();
+        Columns.Changed   += FilterSoon;
+    }
 
     public async Task OpenAsync(IReadOnlyList<string> paths)
     {
@@ -77,30 +92,80 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         await ApplyFilterAsync();
     }
 
-    partial void OnSearchTextChanged(string value)
+    partial void OnSearchTextChanged(string value) => FilterSoon();
+
+    private void FilterSoon()
     {
         _searchDelay.Stop();
         _searchDelay.Start();
     }
 
-    partial void OnSearchScopeChanged(SearchScope value) => _ = ApplyFilterAsync();
+    partial void OnOnlyMatchesChanged(bool value)        => _ = ApplyFilterAsync();
     partial void OnFilterControllerChanged(bool value)   => _ = ApplyFilterAsync();
     partial void OnFilterBinaryChanged(bool value)       => _ = ApplyFilterAsync();
     partial void OnFilterAppChanged(bool value)          => _ = ApplyFilterAsync();
     partial void OnFilterErrorChanged(bool value)        => _ = ApplyFilterAsync();
 
-    private async Task ApplyFilterAsync()
+    [RelayCommand(CanExecute = nameof(IsFiltered))]
+    private Task ResetFilterAsync()
+    {
+        FilterController = FilterApp = FilterError = true;
+        SearchText = "";
+        Columns.Clear();
+        return ApplyFilterAsync();
+    }
+
+    /// <summary>Names of all decoded fields. The first call reads the files completely.</summary>
+    public async Task<IReadOnlyCollection<string>> FindFieldsAsync()
+    {
+        if (Log is null) return [];
+        _fieldNames ??= Log.FindFieldsAsync(_closed.Token);
+        try { return await _fieldNames; }
+        catch (Exception) // closed, or a USB stick was removed
+        {
+            _fieldNames = null;
+            return [];
+        }
+    }
+
+    /// <summary>Next or previous row in the list that contains the search text, or -1.</summary>
+    public int FindMatch(int from, bool forward)
+    {
+        int count = _matches?.Length ?? Rows?.Count ?? 0;
+        if (count == 0) return -1;
+        if (_matches is null) return from < 0 ? (forward ? 0 : count - 1) : (from + (forward ? 1 : count - 1)) % count;
+
+        // Place among the matches; a row that is no match lies between two of them
+        int row   = from < 0 ? -1 : _visible is null ? from : _visible[from];
+        int place = Array.BinarySearch(_matches, row);
+        int next  = place >= 0 ? place + (forward ? 1 : -1) : forward ? ~place : ~place - 1;
+        return IndexOf(_matches[(next + count) % count]);
+    }
+
+    /// <summary>Applies the filter if the last input is still waiting for more.</summary>
+    public Task CompleteFilterAsync() => _searchDelay.IsEnabled ? ApplyFilterAsync() : Task.CompletedTask;
+
+    public async Task ApplyFilterAsync()
     {
         _searchDelay.Stop();
         if (Log is not { } log || _closed.IsCancellationRequested) return;
         _filterRun.Cancel();
         _filterRun = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
         var token  = _filterRun.Token;
-        if (SearchText != "") StatusText = "Sucht…";
+        Columns.ShowErrors();
+        var columns = Columns.Active;
+        IsFiltered  = SearchText != "" || columns.Count > 0 || Columns.ErrorText != "" || !(FilterController && FilterApp && FilterError);
 
-        var filter = new EntryFilter(FilterController, FilterBinary || !HasBinary, FilterApp, FilterError, SearchText, SearchScope);
-        int[]? visible;
-        try { visible = await log.FilterAsync(filter, token); }
+        var matching = new EntryFilter(FilterController, FilterBinary || !HasBinary, FilterApp, FilterError, SearchText, columns);
+        bool marks   = !OnlyMatches && SearchText != "";
+        string mark  = SearchText != "" ? SearchText : Columns.SearchedText;
+        if (matching.NeedsText) StatusText = "Sucht…";
+        int[]? visible, matches = null;
+        try
+        {
+            visible = await log.FilterAsync(marks ? matching with { Search = "" } : matching, token);
+            if (marks) matches = await log.FilterAsync(matching, token);
+        }
         catch (Exception) when (token.IsCancellationRequested) { return; }
         catch (AggregateException ex) // from several threads, for example if a USB stick was removed
         {
@@ -109,11 +174,14 @@ public sealed partial class SavedLogViewModel : ObservableObject, IDisposable
         }
         if (token.IsCancellationRequested) return;
 
-        _visible = visible;
+        _visible      = visible;
+        _matches      = matches;
+        HighlightText = mark;
         int count = visible?.Length ?? log.Count;
         Rows = new VirtualRows<SavedLogRow>(count, index => ReadRow(log, visible is null ? index : visible[index]),
                                             item => IndexOf(item.Row));
         StatusText = visible is null ? Entries(count) : $"{count.ToString("N0", German)} von {log.Count.ToString("N0", German)} Einträgen";
+        if (matches is not null) StatusText += $", {matches.Length.ToString("N0", German)} Treffer";
     }
 
     // The recording may have given the file another name since it was opened. The service finds it then.

@@ -33,6 +33,68 @@
         </Setter>
     </Style>
 
+    <!-- Name of the column and the box for its filter -->
+    <BooleanToVisibilityConverter x:Key="FilterBoxVisibility"/>
+    <DataTemplate x:Key="FilterHeader">
+        <StackPanel>
+            <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,1" Padding="1" TabIndex="{Binding Position}"
+                     Visibility="{Binding IsFilterVisible, Converter={StaticResource FilterBoxVisibility}}"
+                     ToolTip="{Binding FilterHint}"
+                     AutomationProperties.Name="{Binding FilterName}" AutomationProperties.HelpText="{Binding FilterHint}">
+                <TextBox.Style>
+                    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasError}" Value="True">
+                                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                                <Setter Property="BorderThickness" Value="2"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBox.Style>
+            </TextBox>
+        </StackPanel>
+    </DataTemplate>
+    <Style x:Key="FilterHeaderContainer" TargetType="GridViewColumnHeader">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="3,1"/>
+    </Style>
+
+    <!-- One stop for the Tab key; in the list around it, each filter box is one too -->
+    <ItemsPanelTemplate x:Key="LogRows">
+        <VirtualizingStackPanel KeyboardNavigation.TabNavigation="Once"/>
+    </ItemsPanelTemplate>
+
+    <!-- What is wrong with the text in a filter box; takes no space otherwise -->
+    <Style x:Key="FilterError" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+        <Setter Property="Margin" Value="11,4"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Columns.ErrorText}" Value="">
+                <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Arrow to the next match; the tag is its shape -->
+    <Style x:Key="ArrowButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="Margin" Value="3,0,0,0"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <Path Data="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Content" Value=""/>
+    </Style>
+
     <!-- No BasedOn: the list picks the template for rows with columns itself -->
     <Style x:Key="LogRow" TargetType="ListViewItem">
         <!-- The left edge is there in every row, so error rows are not moved -->

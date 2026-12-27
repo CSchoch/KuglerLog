@@ -1,4 +1,5 @@
 using System.Globalization;
+using PLCScribe.Models;
 
 namespace PLCScribe.Services;
 
@@ -74,14 +75,15 @@ public static class LogLine
     {
         value = 0;
         isBit = false;
-        int colon = field.IndexOf(':');
-        name = colon < 0 ? default : field[..colon].Trim();
-        // A time such as 10:20:30 has no name
-        if (name.IsEmpty || !(char.IsLetter(name[0]) || name[0] == '_')) return false;
-
-        var text = field[(colon + 1)..].Trim();
+        if (!DataFields.Read(field, out name, out var text)) return false;
         if (text.Equals("TRUE", StringComparison.OrdinalIgnoreCase)) { value = 1; return isBit = true; }
         if (text.Equals("FALSE", StringComparison.OrdinalIgnoreCase)) return isBit = true;
+        return ReadNumber(text, out value);
+    }
+
+    /// <summary>Reads a number with a decimal point or a decimal comma.</summary>
+    public static bool ReadNumber(ReadOnlySpan<char> text, out double value)
+    {
         // C# scripts write numbers in the language of Windows, so with a comma in German
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
             && !double.TryParse(text, NumberStyles.Float, GermanNumbers, out value)) return false;

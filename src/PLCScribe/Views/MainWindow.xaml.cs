@@ -36,13 +36,9 @@ public partial class MainWindow : Window
         };
         vm.IsListInUse = () => !FollowsNewest;
 
-        _allColumns = ((GridView)lvLog.View).Columns.ToList();
-        // Also when the user drags another column
-        foreach (var column in _allColumns.Where(c => c != colText))
-            ((System.ComponentModel.INotifyPropertyChanged)column).PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(GridViewColumn.ActualWidth)) FitTextColumn();
-            };
+        _columns = new LogListColumns(lvLog, colText, vm.Columns, () => Task.FromResult(vm.FieldNames));
+        _columns.FilterCompleted += () => _ = vm.ApplyFilterAsync();
+        _columns.LeftFilter      += FocusEntries;
 
         _jumpTimeout.Tick += (_, _) => JumpTo("");
 
@@ -156,6 +152,7 @@ public partial class MainWindow : Window
 
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (e.OriginalSource is not ScrollViewer { TemplatedParent: ListView }) return; // a filter box scrolls its text
         _visibleRows = e.ViewportHeight;
         if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight) ClearMissed(); // the newest entry is visible
         if (e.ViewportHeightChange != 0)
@@ -242,6 +239,16 @@ public partial class MainWindow : Window
             tbSearch.SelectAll();
             e.Handled = true;
         }
+        else if (e.Key == Key.F3)
+        {
+            GoToMatch(forward: Keyboard.Modifiers != ModifierKeys.Shift);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && tbSearch.IsKeyboardFocused)
+        {
+            GoToMatch(forward: true);
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape && tbSearch.IsKeyboardFocused && _vm.SearchText != "")
         {
             _vm.ClearSearch();
@@ -253,10 +260,10 @@ public partial class MainWindow : Window
     private void CopySelectedRows()
     {
         if (lvLog.SelectedItems.Count == 0) return;
-        var columns  = ((GridView)lvLog.View).Columns.Select(c => (string)c.Header).ToList();
+        var columns  = _columns.VisibleColumns.ToList();
         var selected = lvLog.SelectedItems.Cast<LogEntry>().ToHashSet(); // in the order of the clicks
         var lines    = _vm.FilteredEntries.Where(selected.Contains)
-                          .Select(entry => string.Join('\t', columns.Select(c => CellText(entry, c))));
+                          .Select(entry => string.Join('\t', columns.Select(c => c.CellText(entry).Replace('\t', ' '))));
         try
         {
             Clipboard.SetDataObject(string.Join(Environment.NewLine, lines), copy: true);
@@ -268,15 +275,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string CellText(LogEntry entry, string column) => column switch
-    {
-        "Hinzugefügt" => entry.AddedFormatted,
-        "Zeit"        => entry.DeviceTimeFormatted,
-        "Text"        => entry.Text.Replace('\t', ' '),
-        "Daten"       => entry.Data.Trim().ReplaceLineEndings("; ").Replace('\t', ' '), // one line for each entry
-        _             => entry.EntryTypeLabel
-    };
-
     // ── Typing in the list jumps to an entry ──────────────────────────────────
 
     // Two seconds without a key start a new search text, as in the Delphi version
@@ -285,6 +283,7 @@ public partial class MainWindow : Window
 
     private void LvLog_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
         if (e.Text.Length == 0 || char.IsControl(e.Text[0])) return;
         JumpTo(_jumpText + e.Text);
         e.Handled = true;
@@ -292,6 +291,7 @@ public partial class MainWindow : Window
 
     private void LvLog_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
         if (e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown)
         {
             // The focus may be on the list or on another row, for example after a menu or a filter
@@ -331,7 +331,7 @@ public partial class MainWindow : Window
         if (typed == "") return;
         _jumpTimeout.Start();
 
-        int index = EntryJump.Find(_vm.FilteredEntries, typed, _vm.SearchScope, Math.Max(0, start));
+        int index = EntryJump.Find(_vm.FilteredEntries, typed, Math.Max(0, start));
         tbJump.Text = index >= 0 ? typed : $"{typed}  (nicht gefunden)";
         if (index < 0) return;
         lvLog.SelectedIndex = index;
@@ -348,54 +348,50 @@ public partial class MainWindow : Window
         (lvLog.ItemContainerGenerator.ContainerFromIndex(lvLog.SelectedIndex) as ListViewItem)?.Focus();
     }
 
-    // ── Hide and show columns (right click on the header) ─────────────────────
+    // ── Columns and their filters ─────────────────────────────────────────────
 
-    private readonly List<GridViewColumn> _allColumns;
+    private readonly LogListColumns _columns;
+    internal LogListColumns Columns => _columns;
 
-    private void ColumnMenu_Opened(object sender, RoutedEventArgs e)
+    private void ColumnMenu_Opened(object sender, RoutedEventArgs e) => _columns.FillMenu(columnMenu);
+
+    private void MiColumns_SubmenuOpened(object sender, RoutedEventArgs e)
     {
-        var menu    = (ContextMenu)sender;
-        var visible = ((GridView)lvLog.View).Columns;
-        menu.Items.Clear();
-        foreach (var column in _allColumns)
-        {
-            bool isVisible = visible.Contains(column);
-            var item = new MenuItem
-            {
-                Header    = column.Header,
-                IsChecked = isVisible,
-                IsEnabled = !isVisible || visible.Count > 1 // one column has to stay
-            };
-            item.Click += (_, _) => ToggleColumn(column);
-            menu.Items.Add(item);
-        }
+        if (e.OriginalSource == miColumns) _columns.FillMenu(miColumns); // not for the submenu in it
     }
 
-    private void ToggleColumn(GridViewColumn column)
+    private void LvLog_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        var visible = ((GridView)lvLog.View).Columns;
-        if (!visible.Remove(column))
-        {
-            // Back to its place: behind the nearest visible column that comes before it
-            int position = 0;
-            foreach (var before in _allColumns.TakeWhile(c => c != column))
-                position = Math.Max(position, visible.IndexOf(before) + 1);
-            visible.Insert(position, column);
-        }
-        FitTextColumn();
+        if (!LogListColumns.IsInHeader(e.OriginalSource)) miFilterValue.IsEnabled = _columns.PrepareFilter(e);
     }
 
-    // ── Column width ──────────────────────────────────────────────────────────
+    private void MiFilterValue_Click(object sender, RoutedEventArgs e) => _columns.FilterByValue();
 
-    private void LvLog_SizeChanged(object sender, SizeChangedEventArgs e) => FitTextColumn();
-
-    /// <summary>Gives the "Text" column the width that the other columns leave.</summary>
-    private void FitTextColumn()
+    /// <summary>Gives the focus from a filter box to the selected entry.</summary>
+    private void FocusEntries()
     {
-        const double border = 16, minimum = 100; // frame of the list and left edge of the rows
-        double others = ((GridView)lvLog.View).Columns.Where(c => c != colText).Sum(c => c.ActualWidth);
-        double free = lvLog.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - border;
-        colText.Width = Math.Max(minimum, free);
+        if (lvLog.SelectedIndex < 0 && lvLog.Items.Count > 0) lvLog.SelectedIndex = lvLog.Items.Count - 1; // the newest one
+        FocusSelectedEntry();
+    }
+
+    // ── Next and previous match ───────────────────────────────────────────────
+
+    private void BtNext_Click(object sender, RoutedEventArgs e) => GoToMatch(forward: true);
+    private void BtPrevious_Click(object sender, RoutedEventArgs e) => GoToMatch(forward: false);
+
+    private void GoToMatch(bool forward)
+    {
+        if (_vm.SearchText == "")
+        {
+            tbSearch.Focus();
+            return;
+        }
+        int index = _vm.FindMatch(lvLog.SelectedIndex, forward);
+        _vm.StatusText = index < 0 ? $"„{_vm.SearchText}“ nicht gefunden" : "";
+        if (index < 0) return;
+        lvLog.SelectedIndex = index;
+        lvLog.ScrollIntoView(lvLog.SelectedItem);
+        Stop(); // also if the entry was selected already
     }
 
     // ── Data window: double-click, Enter or the link in the "Daten" column ───
@@ -404,7 +400,7 @@ public partial class MainWindow : Window
 
     private void LvLog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (lvLog.SelectedItem is LogEntry entry) ShowData(entry);
+        if (!LogListColumns.IsInHeader(e.OriginalSource) && lvLog.SelectedItem is LogEntry entry) ShowData(entry);
     }
 
     private void BtData_Click(object sender, RoutedEventArgs e)
