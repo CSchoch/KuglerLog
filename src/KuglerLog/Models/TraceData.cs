@@ -45,7 +45,7 @@ public sealed class ListRows(IReadOnlyList<LogEntry> entries, IReadOnlyList<Trac
             if (row >= entries.Count)
             {
                 var group = samples![row - entries.Count];
-                part.AddRow(0, group.First, group.First, "", EntryType.Binary);
+                part.AddRow(0, group.Arrived, group.First, "", EntryType.Binary);
                 part.AddSamples(new SampleGroup(row, group.First, group.Recording, group.Number, group.PeriodMs, group.Signals, group.Count));
                 continue;
             }
@@ -86,10 +86,10 @@ public sealed class TracePart(int firstRow)
     internal readonly List<Row> Rows = [];
     internal readonly List<Dictionary<string, Values>> Signals = [];
     internal readonly List<Values> InOrder = [];
-    internal readonly List<(int Source, SampleGroup Group)> Samples = [];
+    internal readonly List<(int Source, long Added, SampleGroup Group)> Samples = [];
 
     /// <summary>Adds a group of samples to the row added last.</summary>
-    public void AddSamples(SampleGroup group) => Samples.Add((Rows[^1].Source, group));
+    public void AddSamples(SampleGroup group) => Samples.Add((Rows[^1].Source, Rows[^1].Added, group));
 
     public void AddRow(int source, DateTime added, DateTime device, ReadOnlySpan<char> text, EntryType type)
     {
@@ -192,11 +192,15 @@ public sealed class TraceData
             signal.Numbers.AddRange(values.Numbers);
             signal.IsBit &= values.IsBit;
         }
+        var difference = new long?[sources]; // clock of the controller minus clock of the PC
         long firstSample = long.MaxValue, lastSample = 0;
-        foreach (var (source, group) in parts.SelectMany(p => p.Samples))
+        foreach (var (source, added, group) in parts.SelectMany(p => p.Samples))
         {
             firstSample = Math.Min(firstSample, group.First.Ticks);
-            lastSample  = Math.Max(lastSample, group.First.Ticks + (long)(group.Count * group.PeriodMs * TimeSpan.TicksPerMillisecond));
+            long end    = group.First.Ticks + (long)(group.Count * group.PeriodMs * TimeSpan.TicksPerMillisecond);
+            lastSample  = Math.Max(lastSample, end);
+            // Groups may have waited in the controller, so the one that arrived fastest counts
+            if (added > 0) difference[source] = Math.Max(difference[source] ?? long.MinValue, end - added);
             for (int column = 0; column < group.Signals.Count; column++)
             {
                 var info = group.Signals[column];
@@ -211,17 +215,25 @@ public sealed class TraceData
 
         _times  = new long[rows.Count];
         _breaks = Enumerable.Range(0, sources).Select(_ => new List<(int, long)>()).ToArray();
-        var difference = new long[sources]; // clock of the controller minus clock of the PC
         var lastTime   = new long[sources];
         var messages   = new List<int>();
         var errors     = new List<int>();
         int row = 0;
+        // For messages before the first one of the controller, for example that the connection was made
+        var isKnown = new bool[sources];
+        foreach (var r in parts.SelectMany(p => p.Rows))
+        {
+            if (r.Device <= 0 || isKnown[r.Source]) continue;
+            isKnown[r.Source] = true;
+            difference[r.Source] = r.Device - r.Added;
+            if (Array.TrueForAll(isKnown, k => k)) break;
+        }
         foreach (var r in parts.SelectMany(p => p.Rows))
         {
             if (r.Device >= 0 && (r.Device > 0 || r.Added > 0))
             {
                 if (r.Device > 0) difference[r.Source] = r.Device - r.Added;
-                long time = Math.Max(1, r.Added + difference[r.Source]);
+                long time = Math.Max(1, r.Added + (difference[r.Source] ?? 0));
                 if (r.Break != TracePart.Break.None)
                     // KuglerLog may have been closed before, so the last sign of life counts
                     _breaks[r.Source].Add((row, r.Break == TracePart.Break.Lost ? time : lastTime[r.Source]));

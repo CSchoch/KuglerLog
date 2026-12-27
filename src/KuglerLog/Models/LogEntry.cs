@@ -85,7 +85,7 @@ public sealed class LogEntry
         Added               = added,
         DeviceTime          = samples.First,
         Text                = text,
-        Samples             = samples,
+        Samples             = samples with { Arrived = added },
         TelegramType        = 3,
         EntryType           = EntryType.Controller | EntryType.Binary,
         AddedFormatted      = FormatAdded(added, showDate),

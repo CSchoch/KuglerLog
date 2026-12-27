@@ -14,6 +14,9 @@ public sealed record TraceSignalInfo(string Name, string Unit, bool IsBit);
 public sealed record TraceSamples(DateTime First, uint Recording, uint Number, double PeriodMs,
                                   IReadOnlyList<TraceSignalInfo> Signals, float[] Values)
 {
+    /// <summary>Time of the PC when the group arrived.</summary>
+    public DateTime Arrived { get; init; }
+
     /// <summary>Number of samples.</summary>
     public int Count => Values.Length / Signals.Count;
 }
