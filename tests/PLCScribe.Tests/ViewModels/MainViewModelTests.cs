@@ -307,10 +307,10 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public Task Search_can_leave_the_other_entries_visible() => Test(async vm =>
     {
-        foreach (string text in new[] { "a1", "b", "a2", "c" }) vm.AddMessage(text, false);
+        foreach (string text in new[] { "x1", "b", "x2", "c" }) vm.AddMessage(text, false);
         vm.OnlyMatches = false;
-        vm.SearchText = "a";
-        await Wait.Until(() => vm.HighlightText == "a", "search");
+        vm.SearchText = "x";
+        await Wait.Until(() => vm.HighlightText == "x", "search");
         Assert.Equal(4, vm.FilteredEntries.Count);
         Assert.Equal("", vm.FilterInfo);
         Assert.Equal(0, vm.FindMatch(-1, forward: true));
@@ -321,7 +321,7 @@ public sealed class MainViewModelTests : IDisposable
         vm.SearchText = "fehlt";
         Assert.Equal(-1, vm.FindMatch(0, forward: true));
 
-        vm.SearchText = "a";
+        vm.SearchText = "x";
         vm.OnlyMatches = true;
         await Wait.Until(() => vm.FilteredEntries.Count == 2, "only matches");
     });
