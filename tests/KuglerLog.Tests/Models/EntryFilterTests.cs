@@ -11,7 +11,7 @@ public class EntryFilterTests
         LogEntry.Create(new DateTime(2026, 12, 24, hour, 20, 30), new DateTime(2025, 1, 2, 3, 4, 5), text, "", 2, type, false);
 
     [Fact]
-    public void Entry_is_hidden_if_one_of_its_types_is_off()
+    public void Entry_is_hidden_if_one_of_its_types_is_off_but_errors_depend_only_on_theirs()
     {
         var controller = Entry("a");
         var binary     = Entry("a", EntryType.Controller | EntryType.Binary);
@@ -22,7 +22,7 @@ public class EntryFilterTests
         Assert.All(all, e => Assert.True(ShowAll.Matches(e)));
         Assert.Equal([app, error], all.Where((ShowAll with { Controller = false }).Matches));
         Assert.Equal([controller, app, error], all.Where((ShowAll with { Binary = false }).Matches));
-        Assert.Equal([controller, binary], all.Where((ShowAll with { App = false }).Matches));
+        Assert.Equal([controller, binary, error], all.Where((ShowAll with { App = false }).Matches));
         Assert.Equal([controller, binary, app], all.Where((ShowAll with { Error = false }).Matches));
     }
 

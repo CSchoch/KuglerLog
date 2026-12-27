@@ -42,12 +42,15 @@ public static class EntryJump
 public sealed record EntryFilter(
     bool Controller, bool Binary, bool App, bool Error, string Search, SearchScope Scope)
 {
-    /// <summary>An entry is hidden if any of its types is switched off.</summary>
-    public bool MatchesType(EntryType type) =>
-        (Controller || !type.HasFlag(EntryType.Controller))
-        && (Binary || !type.HasFlag(EntryType.Binary))
-        && (App    || !type.HasFlag(EntryType.App))
-        && (Error  || !type.HasFlag(EntryType.Error));
+    /// <summary>
+    /// An entry is hidden if any of its types is switched off. Errors depend only on their own
+    /// switch, so that hiding the messages of the program doesn't hide connection errors.
+    /// </summary>
+    public bool MatchesType(EntryType type) => type.HasFlag(EntryType.Error)
+        ? Error
+        : (Controller || !type.HasFlag(EntryType.Controller))
+          && (Binary  || !type.HasFlag(EntryType.Binary))
+          && (App     || !type.HasFlag(EntryType.App));
 
     public bool Matches(LogEntry e)
     {
