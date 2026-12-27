@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <!-- The same picture with fewer details, for the sizes below 32 pixels in Main.ico. -->
   <rect width="16" height="16" rx="3" fill="#0E4A5A"/>
-  <path d="M1 13V11H3V5H8V11H9V13H6V7H5V13Z" fill="#FFFFFF"/>
-  <path d="M9 13L9.300 9.700L12 11.300Z" fill="#FFFFFF"/>
-  <path d="M9.600 8.900L12.400 3.300L15 4.700L12.200 10.300Z" fill="#FFB224"/>
+  <path d="M1 14V12H3V2H9V9H5V14ZM5 4V7H7V4Z" fill="#FFFFFF" fill-rule="evenodd"/>
+  <path d="M8.500 14L8.900 10.700L11.500 12.200Z" fill="#FFFFFF"/>
+  <path d="M9.300 9.900L12.200 4.800L14.800 6.300L11.900 11.400Z" fill="#FFB224"/>
 </svg>
