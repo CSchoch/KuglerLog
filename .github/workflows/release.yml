@@ -1,0 +1,109 @@
+name: Release
+
+# To prepare a release: set the version in KuglerLog.csproj and add release-notes/<version>.md.
+# A pull request only builds the packages. On master, a draft release is created, to be published by hand.
+on:
+  push:
+    branches: [master]
+    paths: ['release-notes/**']
+  pull_request:
+    paths: ['release-notes/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Read the version
+        id: version
+        run: |
+          $version = "$(([xml](Get-Content src/KuglerLog/KuglerLog.csproj)).Project.PropertyGroup.Version)".Trim()
+          if (-not (Test-Path "release-notes/$version.md")) { throw "release-notes/$version.md is missing" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build the packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory packages | Out-Null
+          foreach ($arch in 'x64', 'x86') {
+            $name = "KuglerLog-$env:VERSION-win-$arch"
+            dotnet publish src/KuglerLog/KuglerLog.csproj -c Release -r "win-$arch" -p:Platform=$arch --self-contained true `
+              -p:SatelliteResourceLanguages=de -p:DebugType=none -o "publish/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Copy-Item LICENSE "publish/$name/LICENSE.txt"
+            New-Item -ItemType Directory "publish/$name/decoder-examples" | Out-Null
+            Copy-Item decoder/*.kld "publish/$name/decoder-examples"
+            Compress-Archive "publish/$name" "packages/$name.zip" -CompressionLevel Optimal
+          }
+          Get-FileHash packages/*.zip | Format-List Hash, Path
+      - name: Start the packed programs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            $name = "KuglerLog-$env:VERSION-win-$arch"
+            $dir  = "$env:RUNNER_TEMP\check-$arch"
+            Expand-Archive "packages/$name.zip" $dir
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $port = $listener.LocalEndpoint.Port
+            $app = Start-Process "$dir\$name\KuglerLog.exe" -PassThru -ArgumentList "-IP 127.0.0.1 -Port $port -AutoConnect -Path `"$dir\log\Log.txt`""
+            $null = $app.Handle # keeps the exit code readable
+            for ($i = 0; -not $listener.Pending(); $i++) {
+              if ($i -ge 300 -or $app.HasExited) { throw "$name does not connect" }
+              Start-Sleep -Milliseconds 100
+            }
+            $client = $listener.AcceptTcpClient()
+            Start-Sleep 2
+            $app.Refresh()
+            $null = $app.CloseMainWindow()
+            if (-not $app.WaitForExit(20000)) { throw "$name does not close" }
+            if ($app.ExitCode) { throw "$name ends with code $($app.ExitCode)" }
+            $client.Dispose()
+            $listener.Stop()
+            if (-not (Select-String "$dir\log\Log.txt" -Pattern 'Verbunden mit' -Quiet)) { throw "$name has not written its log" }
+            "$name connects, writes its log and closes"
+          }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: packages
+          path: packages
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to create the draft
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages
+          path: packages
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "v$VERSION" <<< "$existing"; then
+            echo "::notice::There is already a release or draft v$VERSION. It is not changed."
+            exit 0
+          fi
+          gh release create "v$VERSION" packages/*.zip --draft --target "$GITHUB_SHA" \
+            --title "KuglerLog $VERSION" --notes-file "release-notes/$VERSION.md"
+          echo "Draft v$VERSION is ready to be published: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"
