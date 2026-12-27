@@ -117,6 +117,14 @@ public static class Ui
     public static void MouseDown(UIElement element) =>
         element.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
 
+    /// <summary>Announces the context menu of an element, as the right mouse button or the menu key does.</summary>
+    public static void AnnounceMenu(IInputElement element, bool byMouse = true)
+    {
+        double position = byMouse ? 5 : -1;
+        element.RaiseEvent((ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),
+            BindingFlags.NonPublic | BindingFlags.Instance, null, [element, true, position, position], null)!);
+    }
+
     /// <summary>Presses a key and returns true if the program has handled it itself.</summary>
     public static bool Press(UIElement element, Key key)
     {

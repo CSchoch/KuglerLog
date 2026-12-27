@@ -31,7 +31,7 @@ public readonly ref struct FilterRow
 }
 
 /// <summary>What the user has typed in the filter box of a column.</summary>
-public abstract partial class ColumnFilter(ColumnKind kind)
+public abstract class ColumnFilter(ColumnKind kind)
 {
     public const string TimeError   = "Zeit nicht erkannt. Beispiel: 10:20-10:25";
     public const string NumberError = "Zahl nicht erkannt. Beispiel: >100 oder 10-20";
@@ -76,7 +76,7 @@ public abstract partial class ColumnFilter(ColumnKind kind)
     /// A time, a day or a range. The last part counts completely, so 10:20-10:25 includes 10:25:59.
     /// Without a date it is a time of day, which can also go past midnight.
     /// </summary>
-    private sealed partial class TimeFilter(ColumnKind kind, bool isTimeOfDay, long from, long to) : ColumnFilter(kind)
+    private sealed class TimeFilter(ColumnKind kind, bool isTimeOfDay, long from, long to) : ColumnFilter(kind)
     {
         public override bool Matches(in FilterRow row)
         {
@@ -115,7 +115,7 @@ public abstract partial class ColumnFilter(ColumnKind kind)
 
         private static Moment? ReadMoment(string text)
         {
-            if (Pattern().Match(text.Trim()) is not { Success: true, Length: > 0 } match) return null;
+            if (Pattern.Match(text.Trim()) is not { Success: true, Length: > 0 } match) return null;
             DateTime? date = null;
             if (match.Groups["date"].Success)
             {
@@ -134,14 +134,13 @@ public abstract partial class ColumnFilter(ColumnKind kind)
             int Number(string part) => match.Groups[part].Success ? int.Parse(match.Groups[part].Value) : 0;
         }
 
-        [GeneratedRegex(@"^(?<date>[0-9]{1,2}\.[0-9]{1,2}\.([0-9]{4}|[0-9]{2}))?(^|$|\s+)((?<hour>[0-9]{1,2}):(?<minute>[0-9]{2})(:(?<second>[0-9]{2})([:.,](?<ms>[0-9]{3}))?)?)?$")]
-        private static partial Regex Pattern();
+        private static readonly Regex Pattern = new(@"^(?<date>[0-9]{1,2}\.[0-9]{1,2}\.([0-9]{4}|[0-9]{2}))?(^|$|\s+)((?<hour>[0-9]{1,2}):(?<minute>[0-9]{2})(:(?<second>[0-9]{2})([:.,](?<ms>[0-9]{3}))?)?)?$");
     }
 
     // ── Decoded field ─────────────────────────────────────────────────────────
 
     /// <summary>Compares a decoded field with a number, or looks for a text in it.</summary>
-    private sealed partial class FieldFilter(string field, string text, bool isWhole, Func<double, bool>? compare) : ColumnFilter(ColumnKind.Field)
+    private sealed class FieldFilter(string field, string text, bool isWhole, Func<double, bool>? compare) : ColumnFilter(ColumnKind.Field)
     {
         public override bool Matches(in FilterRow row)
         {
@@ -153,14 +152,14 @@ public abstract partial class ColumnFilter(ColumnKind kind)
 
         public static FieldFilter? Read(string field, string input)
         {
-            if (Range().Match(input) is { Success: true } range
+            if (Range.Match(input) is { Success: true } range
                 && LogLine.ReadNumber(range.Groups[1].ValueSpan, out double low) && LogLine.ReadNumber(range.Groups[2].ValueSpan, out double high))
             {
                 if (low > high) (low, high) = (high, low);
                 return new FieldFilter(field, input, false, x => x >= low && x <= high); // a value that is no number can contain it
             }
 
-            string sign = Sign().Match(input).Value;
+            string sign = Sign.Match(input).Value;
             if (sign == "") return new FieldFilter(field, input, false, null);
             string rest = input[sign.Length..].Trim();
             bool isNumber = LogLine.ReadNumber(rest, out double limit);
@@ -175,10 +174,8 @@ public abstract partial class ColumnFilter(ColumnKind kind)
             });
         }
 
-        [GeneratedRegex(@"^([+-]?[0-9]+(?:[.,][0-9]+)?)\s*[-–]\s*([+-]?[0-9]+(?:[.,][0-9]+)?)$")]
-        private static partial Regex Range();
+        private static readonly Regex Range = new(@"^([+-]?[0-9]+(?:[.,][0-9]+)?)\s*[-–]\s*([+-]?[0-9]+(?:[.,][0-9]+)?)$");
 
-        [GeneratedRegex("^([<>]=?|=)")]
-        private static partial Regex Sign();
+        private static readonly Regex Sign = new("^([<>]=?|=)");
     }
 }

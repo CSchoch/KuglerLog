@@ -128,6 +128,11 @@ public sealed class SavedLogWindowTests : IDisposable
         Assert.False(window.btResetFilter.IsEnabled);
 
         Ui.Click(window.miFilterValue); // no cell yet
+        window.lvLog.SelectedIndex = 0;
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.True(window.miFilterValue.IsEnabled);
+        Ui.AnnounceMenu(window.lvLog); // below the entries
+        Assert.False(window.miFilterValue.IsEnabled);
         Assert.True(window.Columns.PrepareFilter(window.lvLog.Items[0], 5));
         Ui.Click(window.miFilterValue);
         await Wait.Until(() => vm.StatusText == "2 von 110 Einträgen", "same second");

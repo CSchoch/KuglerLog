@@ -493,6 +493,28 @@ public sealed class MainWindowTests : IDisposable
     });
 
     [Fact]
+    public Task Menu_finds_the_cell_it_opens_for() => Test(async (window, vm) =>
+    {
+        await AddValues(vm, 5, 15);
+        window.lvLog.SelectedIndex = 1;
+        Ui.AnnounceMenu(window.lvLog, byMouse: false);
+        Assert.True(window.miFilterValue.IsEnabled);
+        Ui.AnnounceMenu(FilterBox(window, "Text")); // has its own menu
+        Assert.True(window.miFilterValue.IsEnabled);
+        Ui.Click(window.miFilterValue);
+        Assert.Equal("Wiegen 15", vm.Columns["Text"].FilterText);
+
+        vm.SearchText = "15";
+        await Wait.Until(() => vm.HighlightText == "15", "mark");
+        await Ui.Idle();
+        var cell = Ui.Find<TextBlock>(window.lvLog, t => t.Inlines.Count > 1);
+        Ui.AnnounceMenu(cell.Inlines.Skip(1).First()); // the marked text; the column depends on the mouse
+        Ui.AnnounceMenu(cell);
+        Ui.AnnounceMenu(window.lvLog); // below the entries
+        Assert.False(window.miFilterValue.IsEnabled);
+    });
+
+    [Fact]
     public Task Arrows_go_from_match_to_match() => Test(async (window, vm) =>
     {
         await AddMessages(vm, 200);
