@@ -37,7 +37,6 @@ VERSION : 0.1
       PointerDataIn : UInt;   // Zeiger Empfangdaten zusammenbauen
       SendVersuche : Int;
       RecVersuche : Int;
-      LfdNrSend : Byte;
       LfdNrRec : Byte;
       CountSend {InstructionName := 'R_TRIG'; LibVersion := '1.0'} : R_TRIG;
       SendCycle {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
@@ -47,6 +46,11 @@ VERSION : 0.1
       TempBuffer : Array[0.._.DebugMaxReceiveDataSize] of Byte;
       TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
       Init : Bool := TRUE;
+   END_VAR
+
+   // Gesendete, aber noch nicht quittierte Telegramme. Nach einem Neustart werden sie erneut gesendet
+   VAR RETAIN
+      LfdNrSend : Byte;
       Window { S7_SetPoint := 'False'} : S_DebugWindowType;
    END_VAR
 
@@ -66,16 +70,18 @@ BEGIN
 	    #ComParameter.connection.isClient := FALSE;
 	    #ComParameter.connection.localPort := 5000;
 	    #ComParameter.connection.connectType := _.LCOM_CON_TYPE_IPV4;
-	    #LfdNrSend := 0;
 	    
-	    // Initialize window variables
-	    #Window.WindowSize := 15; // Configurable window size
-	    #Window.WindowBase := 0;
-	    #Window.WindowUsed := 0;
-	    FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
-	        #Window.WindowSlots[#UintTemp].InUse := FALSE;
-	        #Window.WindowSlots[#UintTemp].SendTime := T#0s;
-	    END_FOR;
+	    // Initialize window variables, but keep telegrams from before a restart
+	    IF #Window.WindowSize = 0 THEN
+	        #LfdNrSend := 0;
+	        #Window.WindowSize := 15; // Configurable window size
+	        #Window.WindowBase := 0;
+	        #Window.WindowUsed := 0;
+	        FOR #UintTemp := 0 TO _.DebugMaxWindowSize - 1 DO
+	            #Window.WindowSlots[#UintTemp].InUse := FALSE;
+	            #Window.WindowSlots[#UintTemp].SendTime := T#0s;
+	        END_FOR;
+	    END_IF;
 	    #Init := FALSE;
 	END_IF;
 	

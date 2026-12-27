@@ -109,7 +109,6 @@
     <Member Name="PointerDataIn" Datatype="UInt" />
     <Member Name="SendVersuche" Datatype="Int" />
     <Member Name="RecVersuche" Datatype="Int" />
-    <Member Name="LfdNrSend" Datatype="Byte" />
     <Member Name="LfdNrRec" Datatype="Byte" />
     <Member Name="CountSend" Datatype="R_TRIG" Version="1.0">
       <AttributeList>
@@ -127,6 +126,7 @@
     <Member Name="TempBuffer" Datatype="Array[0.._.DebugMaxReceiveDataSize] of Byte" />
     <Member Name="TempArray" Datatype="Array[0.._.DebugMaxSendDataSize] of Byte" />
     <Member Name="Init" Datatype="Bool" />
+    <Member Name="LfdNrSend" Datatype="Byte" />
     <Member Name="Window" Datatype="&quot;_GLIB.S_DebugWindowType&quot;" />
   </Section>
 </Sections></Interface>
