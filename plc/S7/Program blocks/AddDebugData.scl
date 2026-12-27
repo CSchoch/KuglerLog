@@ -22,7 +22,7 @@ VERSION : 0.1
 // Aenderungsdatum  :
 //
 //----------------------------------------------------------------------------------------       
-// Hinweis          : KuglerLog erwartet das niederwertige Byte zuerst. Werte vor Serialize mit SWAP drehen.
+// Hinweis          : PLCScribe erwartet das niederwertige Byte zuerst. Werte vor Serialize mit SWAP drehen.
 //
    VAR_INPUT 
       i_Text : String;

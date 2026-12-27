@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- The signal of a PLC forms a P, with the pen that writes it. Used in Main.ico from 32 pixels on. -->
+  <rect x="8" y="8" width="240" height="240" rx="46" fill="#0E4A5A"/>
+  <path d="M34 204H76V54H142V130H76" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linejoin="round" stroke-linecap="round"/>
+  <g transform="translate(150 208) rotate(35) scale(.86)">
+    <path d="M0 0L-21 -46H21Z" fill="#FFFFFF"/>
+    <path d="M0 0L-8 -17.500H8Z" fill="#FFB224"/>
+    <path d="M-21 -54H21V-122H-21Z" fill="#FFB224"/>
+    <path d="M-21 -130H21V-139A13 13 0 0 0 8 -152H-8A13 13 0 0 0 -21 -139Z" fill="#FFB224"/>
+  </g>
+</svg>

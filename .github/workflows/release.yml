@@ -1,6 +1,6 @@
 name: Release
 
-# To prepare a release: set the version in KuglerLog.csproj and add release-notes/<version>.md.
+# To prepare a release: set the version in PLCScribe.csproj and add release-notes/<version>.md.
 # A pull request only builds the packages. On master, a draft release is created, to be published by hand.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       - name: Read the version
         id: version
         run: |
-          $version = "$(([xml](Get-Content src/KuglerLog/KuglerLog.csproj)).Project.PropertyGroup.Version)".Trim()
+          $version = "$(([xml](Get-Content src/PLCScribe/PLCScribe.csproj)).Project.PropertyGroup.Version)".Trim()
           if (-not (Test-Path "release-notes/$version.md")) { throw "release-notes/$version.md is missing" }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Build the packages
@@ -36,8 +36,8 @@ jobs:
         run: |
           New-Item -ItemType Directory packages | Out-Null
           foreach ($arch in 'x64', 'x86') {
-            $name = "KuglerLog-$env:VERSION-win-$arch"
-            dotnet publish src/KuglerLog/KuglerLog.csproj -c Release -r "win-$arch" -p:Platform=$arch --self-contained true `
+            $name = "PLCScribe-$env:VERSION-win-$arch"
+            dotnet publish src/PLCScribe/PLCScribe.csproj -c Release -r "win-$arch" -p:Platform=$arch --self-contained true `
               -p:SatelliteResourceLanguages=de -p:DebugType=none -o "publish/$name"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Copy-Item LICENSE "publish/$name/LICENSE.txt"
@@ -51,13 +51,13 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           foreach ($arch in 'x64', 'x86') {
-            $name = "KuglerLog-$env:VERSION-win-$arch"
+            $name = "PLCScribe-$env:VERSION-win-$arch"
             $dir  = "$env:RUNNER_TEMP\check-$arch"
             Expand-Archive "packages/$name.zip" $dir
             $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
             $listener.Start()
             $port = $listener.LocalEndpoint.Port
-            $app = Start-Process "$dir\$name\KuglerLog.exe" -PassThru -ArgumentList "-IP 127.0.0.1 -Port $port -AutoConnect -Path `"$dir\log\Log.txt`""
+            $app = Start-Process "$dir\$name\PLCScribe.exe" -PassThru -ArgumentList "-IP 127.0.0.1 -Port $port -AutoConnect -Path `"$dir\log\Log.txt`""
             $null = $app.Handle # keeps the exit code readable
             for ($i = 0; -not $listener.Pending(); $i++) {
               if ($i -ge 300 -or $app.HasExited) { throw "$name does not connect" }
@@ -65,7 +65,7 @@ jobs:
             }
             $client = $listener.AcceptTcpClient()
             # The program connects before its window is there
-            for ($i = 0; $app.MainWindowTitle -notlike 'Kugler Log*'; $i++) {
+            for ($i = 0; $app.MainWindowTitle -notlike 'PLCScribe*'; $i++) {
               if ($i -ge 300 -or $app.HasExited) { throw "$name shows no window" }
               Start-Sleep -Milliseconds 100
               $app.Refresh()
@@ -111,5 +111,5 @@ jobs:
             exit 0
           fi
           gh release create "v$VERSION" packages/*.zip --draft --target "$GITHUB_SHA" \
-            --title "KuglerLog $VERSION" --notes-file "release-notes/$VERSION.md"
+            --title "PLCScribe $VERSION" --notes-file "release-notes/$VERSION.md"
           echo "Draft v$VERSION is ready to be published: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

@@ -102,7 +102,7 @@ END_FUNCTION_BLOCK
 
 FUNCTION_BLOCK Add_Debug_Trace (*//======= Add_Debug_Trace ===========================================================
 // Funktion         : Dieser Funktionsbaustein zeichnet bei jedem Aufruf die Werte von bis zu 8 Signalen auf
-//                    und sendet sie in Gruppen an KuglerLog, solange b_Enable = TRUE ist (Endlos-Trace).
+//                    und sendet sie in Gruppen an PLCScribe, solange b_Enable = TRUE ist (Endlos-Trace).
 //                    Aufruf in der Taskklasse, deren Zyklus aufgezeichnet werden soll.
 //                    Alle Aufrufe müssen über DebuggingCom.AddTrace und aus einer einzigen Task erfolgen,
 //                    da der Puffer nur einen Schreiber haben darf.
