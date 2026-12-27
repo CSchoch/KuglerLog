@@ -266,10 +266,23 @@ public sealed class TcpDebugConnectionTests : IDisposable
         await _connection.DisconnectAsync();
     }
 
+    [Fact]
+    public void Silent_controller_is_asked_for_a_sign_of_life()
+    {
+        // A pulled cable can't be caused on one computer, so only the settings are checked
+        using var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        TcpDebugConnection.EnableKeepAlive(socket);
+        int Tcp(SocketOptionName name) => (int)socket.GetSocketOption(SocketOptionLevel.Tcp, name)!;
+        Assert.NotEqual(0, (int)socket.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive)!);
+        Assert.Equal((5, 1, 5), (Tcp(SocketOptionName.TcpKeepAliveTime), Tcp(SocketOptionName.TcpKeepAliveInterval),
+                                 Tcp(SocketOptionName.TcpKeepAliveRetryCount)));
+    }
+
     [Theory]
     [InlineData(SocketError.ConnectionRefused, "Verbindung abgelehnt")]
     [InlineData(SocketError.ConnectionReset, "Verbindung unterbrochen")]
     [InlineData(SocketError.ConnectionAborted, "Verbindung unterbrochen")]
+    [InlineData(SocketError.NetworkReset, "Verbindung unterbrochen")]
     [InlineData(SocketError.TimedOut, "Zeitüberschreitung")]
     [InlineData(SocketError.HostUnreachable, "Gerät nicht erreichbar")]
     [InlineData(SocketError.HostDown, "Gerät nicht erreichbar")]

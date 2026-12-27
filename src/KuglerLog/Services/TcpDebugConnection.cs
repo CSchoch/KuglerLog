@@ -139,6 +139,7 @@ public sealed class TcpDebugConnection : IDisposable
                 {
                     SocketError.ConnectionRefused  => "Verbindung abgelehnt",
                     SocketError.ConnectionReset or
+                    SocketError.NetworkReset or
                     SocketError.ConnectionAborted  => "Verbindung unterbrochen",
                     SocketError.TimedOut           => "Zeitüberschreitung",
                     SocketError.HostUnreachable or
@@ -163,6 +164,7 @@ public sealed class TcpDebugConnection : IDisposable
         // No ReceiveTimeout: a timeout fires IOException that is indistinguishable from
         // a real disconnect. Cancellation via token handles shutdown instead.
         _client = new TcpClient { SendTimeout = 2000 };
+        EnableKeepAlive(_client.Client);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ConnectTimeout);
@@ -175,6 +177,20 @@ public sealed class TcpDebugConnection : IDisposable
             throw new TimeoutException($"Keine Antwort von {ip}:{port}");
         }
         _stream = _client.GetStream();
+    }
+
+    /// <summary>
+    /// Lets Windows ask the controller for a sign of life while nothing is received. Without this a
+    /// pulled cable or a controller without power is never noticed, because KuglerLog only answers.
+    /// The network part of the controller replies by itself, so its program needs no change.
+    /// </summary>
+    internal static void EnableKeepAlive(Socket socket)
+    {
+        // Lost after about 10 seconds: 5 s of silence, then 5 questions, one per second
+        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 5);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 1);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 5);
     }
 
     private void CloseSocket()
