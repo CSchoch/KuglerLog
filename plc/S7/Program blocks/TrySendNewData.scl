@@ -19,6 +19,8 @@ VERSION : 0.1
       usi_NextSeqNum : USInt;
       i_Temp : Int;
       TempArray : Array[0.._.DebugMaxSendDataSize] of Byte;
+      Message : S_DebugDataType;
+      IntReturn : Int;
       b_Trace : Bool;
       b_String : Bool;
    END_VAR
@@ -50,10 +52,15 @@ BEGIN
 	                 iq_Result := #TempArray
 	        );
 	    ELSE
+	        // Älteste Nachricht aus dem Puffer nehmen. Alarme verzögern, da andere OBs gleichzeitig schreiben können
+	        #IntReturn := DIS_AIRT();
 	        #i_Temp := (DebuggingCom.Data.Index + (- (DebuggingCom.Data.Size) + _.DebugBufferSize)) MOD _.DebugBufferSize;
-	        #b_String := DebuggingCom.Data.Data[#i_Temp].DataType = E_DebugDataType#DebugString;
+	        #Message := DebuggingCom.Data.Data[#i_Temp];
+	        DebuggingCom.Data.Size := DebuggingCom.Data.Size - 1;
+	        #IntReturn := EN_AIRT();
+	        #b_String := #Message.DataType = E_DebugDataType#DebugString;
 	        MakeData(
-	                 iq_Data := DebuggingCom.Data.Data[#i_Temp],
+	                 iq_Data := #Message,
 	                 iq_Result := #TempArray
 	        );
 	    END_IF;
@@ -93,11 +100,9 @@ BEGIN
 	    // Send the data
 	    #b_Communicate := TRUE;
 	    
-	    // Update data index
+	    // Trace group is sent
 	    IF #b_Trace THEN
 	        DebuggingCom.Trace.ReadIndex := (DebuggingCom.Trace.ReadIndex + 1) MOD _.DebugTraceBufferSize;
-	    ELSE
-	        DebuggingCom.Data.Size := DebuggingCom.Data.Size - 1;
 	    END_IF;
 END_FUNCTION
 END_NAMESPACE
