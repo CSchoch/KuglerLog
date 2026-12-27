@@ -74,9 +74,9 @@
   <Section Name="Output" />
   <Section Name="InOut" />
   <Section Name="Static">
-    <Member Name="ComParameter" Datatype="&quot;LCom_typeConfig&quot;" />
-    <Member Name="DebugCom" Datatype="&quot;LCom_CommunicationFixed&quot;" />
-    <Member Name="Diagnostic" Datatype="&quot;LCom_typeDiagnostics&quot;" />
+    <Member Name="ComParameter" Datatype="&quot;_ELIB.LCom_typeConfig&quot;" />
+    <Member Name="DebugCom" Datatype="&quot;_ELIB.LCom_CommunicationFixed&quot;" />
+    <Member Name="Diagnostic" Datatype="&quot;_ELIB.LCom_typeDiagnostics&quot;" />
     <Member Name="Busy" Datatype="Bool" />
     <Member Name="Status" Datatype="Word" />
     <Member Name="ReceivedLength" Datatype="UDInt" />

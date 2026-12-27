@@ -4,9 +4,9 @@ FUNCTION_BLOCK "ComDebug"
 VERSION : 0.1
 // Daten von / an PC senden
    VAR 
-      ComParameter { S7_SetPoint := 'False'} : _.LCom_typeConfig;   // parameter for fb
-      DebugCom { S7_SetPoint := 'False'} : _.LCom_CommunicationFixed;   // instance of fb
-      Diagnostic { S7_SetPoint := 'False'} : _.LCom_typeDiagnostics;
+      ComParameter { S7_SetPoint := 'False'} : _ELIB.LCom_typeConfig;   // parameter for fb
+      DebugCom { S7_SetPoint := 'False'} : _ELIB.LCom_CommunicationFixed;   // instance of fb
+      Diagnostic { S7_SetPoint := 'False'} : _ELIB.LCom_typeDiagnostics;
       Busy : Bool;
       Status : Word;
       ReceivedLength : UDInt;
