@@ -74,6 +74,21 @@ public sealed class TraceDataTests
     }
 
     [Fact]
+    public void Newest_time_is_that_of_the_last_arrivals()
+    {
+        LogEntry Entry(int second, int device) =>
+            LogEntry.Create(Start.AddSeconds(second), Start.AddSeconds(device), "", "x: 1", 3, EntryType.Controller, true);
+        long Newest(params LogEntry[] entries) => Build(entries).Newest;
+        Assert.Equal(Start.AddSeconds(3601).Ticks, Newest(Entry(0, 3600), Entry(1, 3601), Entry(2, 3599))); // sent again
+        Assert.Equal(Start.AddSeconds(21).Ticks, Newest(Entry(0, 3600), Entry(1, 3601), Entry(20, 20), Entry(21, 21))); // set back
+
+        var group = LogEntry.CreateSamples(Start.AddSeconds(22), "",
+            new TraceSamples(Start.AddSeconds(20), 1, 0, 1000, [new TraceSignalInfo("x", "", false)], [1, 2]), true).Samples!;
+        var data = TraceData.Build(new ListRows([Entry(0, 3600)], [group]), TestContext.Current.CancellationToken);
+        Assert.Equal((Start.AddSeconds(22).Ticks, Start.AddSeconds(3600).Ticks), (data.Newest, data.End));
+    }
+
+    [Fact]
     public void Messages_are_corrected_by_the_samples_if_the_controller_sends_nothing_else()
     {
         TraceSamples Group(uint number, double arrived) => LogEntry.CreateSamples(Start.AddSeconds(arrived), "",

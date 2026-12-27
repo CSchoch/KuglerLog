@@ -167,6 +167,12 @@ public sealed class TraceData
     public long Start { get; }
     public long End { get; }
 
+    /// <summary>Latest time of what arrived last. Lies before the end if the clock of the controller was set back.</summary>
+    public long Newest { get; }
+
+    // Messages that the controller sends again arrive in another order, so a single one is not enough
+    private const long NewestSpan = 10 * TimeSpan.TicksPerSecond;
+
     public static TraceData Build(ITraceRows rows, CancellationToken token = default)
     {
         var parts = new TracePart[SavedLog.PartCount(rows.Count)];
@@ -193,12 +199,14 @@ public sealed class TraceData
             signal.IsBit &= values.IsBit;
         }
         var difference = new long?[sources]; // clock of the controller minus clock of the PC
+        long newestFrom = parts.SelectMany(p => p.Rows).Select(r => r.Added).DefaultIfEmpty().Max() - NewestSpan;
         long firstSample = long.MaxValue, lastSample = 0;
         foreach (var (source, added, group) in parts.SelectMany(p => p.Samples))
         {
             firstSample = Math.Min(firstSample, group.First.Ticks);
             long end    = group.First.Ticks + (long)(group.Count * group.PeriodMs * TimeSpan.TicksPerMillisecond);
             lastSample  = Math.Max(lastSample, end);
+            if (added >= newestFrom) Newest = Math.Max(Newest, end);
             // Groups may have waited in the controller, so the one that arrived fastest counts
             if (added > 0) difference[source] = Math.Max(difference[source] ?? long.MinValue, end - added);
             for (int column = 0; column < group.Signals.Count; column++)
@@ -238,6 +246,7 @@ public sealed class TraceData
                     // KuglerLog may have been closed before, so the last sign of life counts
                     _breaks[r.Source].Add((row, r.Break == TracePart.Break.Lost ? time : lastTime[r.Source]));
                 _times[row] = lastTime[r.Source] = time;
+                if (r.Added >= newestFrom) Newest = Math.Max(Newest, time);
                 messages.Add(row);
                 if (r.IsError) errors.Add(row);
             }
