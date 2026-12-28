@@ -905,7 +905,7 @@ public sealed class MainWindowTests : IDisposable
     [Fact]
     public Task Next_session_looks_like_the_last_one() => Test(async (window, vm) =>
     {
-        vm.AddMessage("a", false, "r_X: 1\r\n");
+        vm.AddEntry(Entry(1));
         await Ui.Idle();
         (vm.IpAddress, vm.Port, vm.ShowDate, vm.FilterApp, vm.OnlyMatches) = ("10.0.0.7", "6000", true, false, false);
         window.columnMenu.IsOpen = true;

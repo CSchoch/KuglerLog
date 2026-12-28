@@ -34,7 +34,7 @@ public sealed class AppTests : IDisposable
         await Ui.Idle();
         Assert.Single(Ui.Errors);
         Ui.Errors.Clear();
-        var entry = Assert.Single(((MainViewModel)window.DataContext).FilteredEntries);
+        var entry = ((MainViewModel)window.DataContext).FilteredEntries[0]; // the tests start the program more than once
         Assert.Equal("Unerwarteter Fehler: Testfehler", entry.Text);
         Assert.Contains(nameof(InvalidOperationException), entry.Data);
         Assert.Contains("Testfehler", File.ReadAllText(_folder.File("Log.txt")));

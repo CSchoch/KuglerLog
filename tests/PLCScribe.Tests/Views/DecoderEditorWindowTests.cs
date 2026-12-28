@@ -150,8 +150,8 @@ public sealed class DecoderEditorWindowTests : IDisposable
         Assert.StartsWith("Die Änderungen in „Decoder.kld“ sind nicht gespeichert.", text);
         Assert.Equal("// neu", window.codeEditor.Text);
 
-        // Saving goes first, and the file dialog comes after it
-        await SystemDialog.AnswerMessage(() => ClickButton(window, "_Öffnen…"), SystemDialog.Yes);
+        // The click only returns after the file dialog, which follows the question
+        await SystemDialog.AnswerMessage(() => window.Dispatcher.BeginInvoke(() => ClickButton(window, "_Öffnen…")), SystemDialog.Yes);
         await SystemDialog.ChooseFile(() => { }, other);
         await Wait.Until(() => window.codeEditor.Text == "// anderer", "other file");
         Assert.Equal("// neu", File.ReadAllText(path));
