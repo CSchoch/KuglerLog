@@ -44,7 +44,7 @@
             <WrapPanel Margin="6,4,6,0">
                 <StackPanel Orientation="Horizontal">
                     <Label Content="_IP:" Target="{Binding ElementName=tbIp}" Style="{StaticResource BarLabel}"/>
-                    <TextBox x:Name="tbIp" Width="110">
+                    <TextBox x:Name="tbIp" Width="110" PreviewKeyDown="TbIp_PreviewKeyDown">
                         <TextBox.Style>
                             <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
                                 <Setter Property="Text" Value="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
@@ -58,6 +58,13 @@
                             </Style>
                         </TextBox.Style>
                     </TextBox>
+                    <Button x:Name="btAddresses" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ShapeButton}" Click="BtAddresses_Click"
+                            IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"
+                            ToolTip="Letzte Adressen (Pfeil nach unten)" AutomationProperties.Name="Letzte Adressen">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="addressMenu" Placement="Bottom"/>
+                        </Button.ContextMenu>
+                    </Button>
                     <Label Content="_Port:" Target="{Binding ElementName=tbPort}" Style="{StaticResource BarLabel}"/>
                     <TextBox x:Name="tbPort" Width="48">
                         <TextBox.Style>
@@ -115,6 +122,8 @@
                             Style="{StaticResource BarButton}">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="extrasMenu" Placement="Bottom">
+                                <MenuItem x:Name="miStart" Header="Konfigurationen…" Click="MiStart_Click"/>
+                                <Separator/>
                                 <MenuItem Header="Datum anzeigen" IsCheckable="True"
                                           IsChecked="{Binding Data.ShowDate, Source={StaticResource Proxy}}"/>
                                 <!-- Filled when it opens; the entry in it makes WPF show it as a submenu -->

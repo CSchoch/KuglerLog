@@ -900,6 +900,80 @@ public sealed class MainWindowTests : IDisposable
         Assert.True(window.dataPanel.IsVisible);
     });
 
+    // ── Last session ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public Task Next_session_looks_like_the_last_one() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("a", false, "r_X: 1\r\n");
+        await Ui.Idle();
+        (vm.IpAddress, vm.Port, vm.ShowDate, vm.FilterApp, vm.OnlyMatches) = ("10.0.0.7", "6000", true, false, false);
+        window.columnMenu.IsOpen = true;
+        Ui.Click(Ui.Item(window.columnMenu.Items, "Typ"));
+        var fields = Ui.Item(window.columnMenu.Items, "Werte aus den Daten");
+        await Wait.Until(() => fields.Items[0] is MenuItem { Header: "r__X" }, "names");
+        Ui.Click((MenuItem)fields.Items[0]!);
+        window.columnMenu.IsOpen = false;
+        vm.Columns["Text"].FilterText = "Nr";
+        vm.Columns["Zeit"].FilterText = "10:20";
+        (window.Width, window.Height, window.Left, window.Top) = (700, 400, 20, 30);
+        await Ui.Idle();
+        var session = new SessionSettings();
+        window.SaveTo(session);
+
+        using var nextVm = new MainViewModel();
+        nextVm.Restore(session);
+        var next = new MainWindow(nextVm);
+        next.Restore(session);
+        next.Show();
+        await Ui.Idle();
+        Assert.Equal(("10.0.0.7", "6000", _log), (nextVm.IpAddress, nextVm.Port, nextVm.LogFilePath));
+        Assert.Equal((true, false, false, true), (nextVm.ShowDate, nextVm.FilterApp, nextVm.OnlyMatches, nextVm.FilterError));
+        Assert.Equal(["Lesezeichen", "Hinzugefügt", "Zeit", "Text", "Daten", "r_X"], ((GridView)next.lvLog.View).Columns.Select(c => c.Header.ToString()));
+        Assert.Equal(("Nr", ""), (nextVm.Columns["Text"].FilterText, nextVm.Columns["Zeit"].FilterText)); // a time would hide all new entries
+        Assert.Equal((700, 400, 20, 30), (next.Width, next.Height, next.Left, next.Top));
+        next.Close();
+
+        // The screen is gone, the window was maximized, and there are no columns that are still known
+        session.Window  = new WindowSettings(-90_000, 0, 700, 400, IsMaximized: true);
+        session.Columns = [new ColumnSettings("Früher", 100)];
+        next = new MainWindow(nextVm);
+        next.Restore(session);
+        Assert.Equal((WindowState.Maximized, WindowStartupLocation.CenterScreen), (next.WindowState, next.WindowStartupLocation));
+        Assert.Equal(6, ((GridView)next.lvLog.View).Columns.Count);
+        next.Close();
+    });
+
+    [Fact]
+    public Task Values_of_the_start_parameters_are_not_saved() => Test((_, _) =>
+    {
+        using var vm = new MainViewModel();
+        vm.ApplyArgs(new AppArgs { Ip = "10.0.0.1", Port = 1, Path = _log });
+        var session = new SessionSettings { Ip = "10.0.0.7", Port = "6000" };
+        vm.SaveTo(session);
+        Assert.Equal(("10.0.0.7", "6000", null), (session.Ip, session.Port, session.LogFile));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Last_addresses_are_offered_at_the_address_box() => Test(async (window, vm) =>
+    {
+        AppSettings.Update(s => s.Addresses.Clear());
+        Ui.Click(window.btAddresses);
+        Assert.False(((MenuItem)window.addressMenu.Items[0]!).IsEnabled);
+        window.addressMenu.IsOpen = false;
+
+        (vm.IpAddress, vm.Port) = ("127.0.0.1", "1"); // nobody answers there
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        await vm.ToggleConnectCommand.ExecuteAsync(null);
+        (vm.IpAddress, vm.Port) = ("10.0.0.1", "5000");
+        Assert.False(Ui.Press(window.tbIp, Key.Right));
+        Assert.True(Ui.Press(window.tbIp, Key.Down));
+        Ui.Click(Ui.Item(window.addressMenu.Items, "127.0.0.1:1"));
+        Assert.Equal(("127.0.0.1", "1"), (vm.IpAddress, vm.Port));
+        window.addressMenu.IsOpen = false;
+    });
+
     // ── Menus and buttons ─────────────────────────────────────────────────────
 
     [Fact]

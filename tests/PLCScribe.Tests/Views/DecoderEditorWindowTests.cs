@@ -151,13 +151,8 @@ public sealed class DecoderEditorWindowTests : IDisposable
         Assert.Equal("// neu", window.codeEditor.Text);
 
         // Saving goes first, and the file dialog comes after it
-        Task open = Task.CompletedTask;
-        await SystemDialog.AnswerMessage(() =>
-        {
-            ClickButton(window, "_Öffnen…");
-            open = SystemDialog.ChooseFile(() => { }, other);
-        }, SystemDialog.Yes);
-        await open;
+        await SystemDialog.AnswerMessage(() => ClickButton(window, "_Öffnen…"), SystemDialog.Yes);
+        await SystemDialog.ChooseFile(() => { }, other);
         await Wait.Until(() => window.codeEditor.Text == "// anderer", "other file");
         Assert.Equal("// neu", File.ReadAllText(path));
     }, "// alt");

@@ -74,6 +74,35 @@ public partial class MainWindow : Window
         e.Cancel = answer != MessageBoxResult.Yes;
     }
 
+    // ── Last session ──────────────────────────────────────────────────────────
+
+    /// <summary>Looks like the last session: address, filters, columns and place of the window.</summary>
+    public void Restore(Services.SessionSettings session)
+    {
+        _columns.Restore(session.Columns);
+        if (session.Window is not { } place) return;
+        Width  = place.Width;
+        Height = place.Height;
+        // The screen may be gone
+        var screens = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                               SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (screens.Contains(place.Left + 50, place.Top) && screens.Contains(place.Left + 150, place.Top + 100))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            (Left, Top) = (place.Left, place.Top);
+        }
+        if (place.IsMaximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>Notes everything for the next session. Only while the window is still there.</summary>
+    public void SaveTo(Services.SessionSettings session)
+    {
+        _vm.SaveTo(session);
+        session.Columns = _columns.Save();
+        var place = RestoreBounds; // without being minimized or maximized
+        session.Window = new(place.Left, place.Top, place.Width, place.Height, WindowState == WindowState.Maximized);
+    }
+
     private void OnClosed(object? sender, EventArgs e)
     {
         _decoderEditor?.Close();
@@ -626,6 +655,33 @@ public partial class MainWindow : Window
         foreach (MenuItem item in miLook.Items) item.IsChecked = (Services.Look)item.Tag == _vm.Look;
         extrasMenu.PlacementTarget = btExtras;
         extrasMenu.IsOpen = true;
+    }
+
+    private void MiStart_Click(object sender, RoutedEventArgs e) => ((App)Application.Current).ShowStart(this);
+
+    // ── Last addresses ────────────────────────────────────────────────────────
+
+    private void BtAddresses_Click(object sender, RoutedEventArgs e) => ShowAddresses();
+
+    private void TbIp_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Down) return;
+        ShowAddresses();
+        e.Handled = true;
+    }
+
+    private void ShowAddresses()
+    {
+        addressMenu.Items.Clear();
+        foreach (string address in Services.AppSettings.Load().Addresses)
+        {
+            var item = new MenuItem { Header = address };
+            item.Click += (_, _) => _vm.UseAddress(address);
+            addressMenu.Items.Add(item);
+        }
+        if (addressMenu.Items.Count == 0) addressMenu.Items.Add(new MenuItem { Header = "Noch keine Adressen", IsEnabled = false });
+        addressMenu.PlacementTarget = tbIp;
+        addressMenu.IsOpen = true;
     }
 
     private void MiLook_Click(object sender, RoutedEventArgs e)

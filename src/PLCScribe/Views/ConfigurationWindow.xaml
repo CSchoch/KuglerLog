@@ -1,0 +1,63 @@
+<Window x:Class="PLCScribe.Views.ConfigurationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PLCScribe – Konfiguration"
+        Width="620" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style x:Key="Row" TargetType="DockPanel">
+            <Setter Property="Margin" Value="0,4"/>
+        </Style>
+        <Style x:Key="Name" TargetType="Label" BasedOn="{StaticResource BarLabel}">
+            <Setter Property="Width" Value="150"/>
+        </Style>
+        <Style x:Key="Unit" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="12" GotKeyboardFocus="Box_GotKeyboardFocus">
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="_Name:" Target="{Binding ElementName=tbName}" Style="{StaticResource Name}"/>
+            <TextBox x:Name="tbName" Style="{StaticResource InputBox}"/>
+        </DockPanel>
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="_IP:" Target="{Binding ElementName=tbIp}" Style="{StaticResource Name}"/>
+            <TextBox x:Name="tbIp" Style="{StaticResource InputBox}" Width="140"/>
+            <Label Content="_Port:" Target="{Binding ElementName=tbPort}" Style="{StaticResource BarLabel}" Margin="10,0,0,0"/>
+            <TextBox x:Name="tbPort" Style="{StaticResource InputBox}" Width="60"/>
+            <TextBlock/> <!-- takes the rest of the line -->
+        </DockPanel>
+        <CheckBox x:Name="cbConnect" Content="Beim Öffnen _verbinden" Style="{StaticResource BarCheckBox}" Margin="150,2,0,4"/>
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="Proto_kolldatei:" Target="{Binding ElementName=tbLogFile}" Style="{StaticResource Name}"/>
+            <Button x:Name="btLogFile" Content="…" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Click="BtLogFile_Click"
+                    ToolTip="Protokolldatei auswählen" AutomationProperties.Name="Protokolldatei auswählen"/>
+            <TextBox x:Name="tbLogFile" Style="{StaticResource InputBox}" ToolTip="Leer: ein eigener Ordner mit dem Namen der Konfiguration"/>
+        </DockPanel>
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="_Decoder:" Target="{Binding ElementName=tbDecoder}" Style="{StaticResource Name}"/>
+            <Button x:Name="btDecoder" Content="…" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Click="BtDecoder_Click"
+                    ToolTip="Decoder auswählen" AutomationProperties.Name="Decoder auswählen"/>
+            <TextBox x:Name="tbDecoder" Style="{StaticResource InputBox}" ToolTip="Leer: Decoder.kld im Programmordner, wenn vorhanden"/>
+        </DockPanel>
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="_Speicherplatz:" Target="{Binding ElementName=tbFileCount}" Style="{StaticResource Name}"/>
+            <TextBox x:Name="tbFileCount" Style="{StaticResource InputBox}" Width="60"/>
+            <TextBlock Text="× 500 MB, dann werden die ältesten Dateien gelöscht" Style="{StaticResource Unit}"/>
+        </DockPanel>
+        <DockPanel Style="{StaticResource Row}">
+            <Label Content="_Zeilen in der Liste:" Target="{Binding ElementName=tbRowCount}" Style="{StaticResource Name}"/>
+            <TextBox x:Name="tbRowCount" Style="{StaticResource InputBox}" Width="60"/>
+            <TextBlock Text="Leer: wie in der Liste eingestellt" Style="{StaticResource Unit}"/>
+        </DockPanel>
+
+        <TextBlock x:Name="tbError" TextWrapping="Wrap" Margin="5,8,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   AutomationProperties.LiveSetting="Assertive"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button x:Name="btSave" Content="Speichern" IsDefault="True" Style="{StaticResource BarButton}" Click="BtSave_Click"/>
+            <Button Content="Abbrechen" IsCancel="True" Style="{StaticResource BarButton}"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

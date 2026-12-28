@@ -5,6 +5,15 @@ namespace PLCScribe.Tests.ViewModels;
 
 public class AppArgsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(false, "-?")]
+    [InlineData(true, "-IP", "10.0.0.1")]
+    [InlineData(true, "-Name", "Linie 1")]
+    [InlineData(true, "-AutoConnect")]
+    public void Start_screen_appears_only_without_parameters(bool hasValues, params string[] args) =>
+        Assert.Equal(hasValues, AppArgs.Parse(args).HasStartValues);
+
     [Fact]
     public void Reads_all_parameters_in_any_case()
     {

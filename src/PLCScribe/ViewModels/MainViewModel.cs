@@ -25,7 +25,6 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     // so no lock is needed. The lock is kept only for the background snapshot in ApplyFilterAsync.
     private readonly List<LogEntry> _allEntries     = new();
     private readonly object         _allEntriesLock = new();
-    private readonly AppSettings _settings = AppSettings.Load();
 
     /// <summary>Number of rows that the list keeps, see SetListRows.</summary>
     public int ListRows { get; private set; }
@@ -159,7 +158,9 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
         Bookmarks = new BookmarkList(_csv.SaveBookmark);
         Bookmarks.Changed += OnBookmarksChanged;
         BookmarkList.Saved += OnSavedElsewhere;
-        ListRows = Math.Clamp(_settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
+        var settings = AppSettings.Load();
+        Look     = settings.Look;
+        ListRows = Math.Clamp(settings.ListRows, AppSettings.MinListRows, AppSettings.MaxListRows);
 
         // Search debounce (500ms)
         _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -244,8 +245,18 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
             IsRetrying            = false;
             IsConnectionRequested = true;
             ConnectionDetails     = $"Verbinde mit {address}:{port}…";
+            // Not those of a shortcut or a configuration, they are chosen there
+            if (address != _args.Ip) UpdateSettings(s => s.AddAddress($"{address}:{port}"));
             await _tcp.ConnectAsync(address, port);
         }
+    }
+
+    /// <summary>Takes over one of the last addresses, for example "192.168.0.1:5000".</summary>
+    public void UseAddress(string address)
+    {
+        int colon = address.LastIndexOf(':');
+        IpAddress = address[..colon];
+        Port      = address[(colon + 1)..];
     }
 
     /// <summary>Copies the log to the USB stick. The list is not changed.</summary>
@@ -502,8 +513,7 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     public void SetListRows(int rows)
     {
         ListRows = Math.Clamp(rows, AppSettings.MinListRows, AppSettings.MaxListRows);
-        _settings.ListRows = ListRows;
-        SaveSettings();
+        UpdateSettings(s => s.ListRows = ListRows);
 
         if (_allEntries.Count <= ListRows) return;
         lock (_allEntriesLock)
@@ -512,18 +522,18 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     }
 
     /// <summary>Colours of the windows.</summary>
-    public Look Look => _settings.Look;
+    public Look Look { get; private set; }
 
     /// <summary>Remembers the colours of the windows for the next start.</summary>
     public void SetLook(Look look)
     {
-        _settings.Look = look;
-        SaveSettings();
+        Look = look;
+        UpdateSettings(s => s.Look = look);
     }
 
-    private void SaveSettings()
+    private void UpdateSettings(Action<AppSettings> change)
     {
-        string error = _settings.Save();
+        string error = AppSettings.Update(change);
         if (error != "") AddMessage($"Einstellung konnte nicht gespeichert werden: {error}", isError: true);
     }
 
@@ -779,10 +789,48 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
         if (_csv.StartNewDay() && UsbDrive is { } drive) _ = CopyToUsbAsync(drive);
     }
 
+    // ── Last session ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Continues with the values of the last session. The search and "Nur Lesezeichen" are not among
+    /// them, because they would hide the new entries.
+    /// </summary>
+    public void Restore(SessionSettings session)
+    {
+        IpAddress          = session.Ip ?? IpAddress;
+        Port               = session.Port ?? Port;
+        LogFilePath        = session.LogFile ?? LogFilePath;
+        ShowDate           = session.ShowDate;
+        FilterController   = session.Controller;
+        FilterApp          = session.App;
+        FilterBinary       = session.Binary;
+        FilterError        = session.Error;
+        OnlyMatches        = session.OnlyMatches;
+        Columns.AreVisible = session.HasFilterBoxes;
+    }
+
+    /// <summary>Notes the values for the next session. Those of the start parameters are not saved.</summary>
+    public void SaveTo(SessionSettings session)
+    {
+        if (string.IsNullOrEmpty(_args.Ip))   session.Ip      = IpAddress;
+        if (_args.Port is null)               session.Port    = Port;
+        if (string.IsNullOrEmpty(_args.Path)) session.LogFile = LogFilePath == CsvExportService.DefaultLogFilePath() ? null : LogFilePath;
+        session.ShowDate       = ShowDate;
+        session.Controller     = FilterController;
+        session.App            = FilterApp;
+        session.Binary         = FilterBinary;
+        session.Error          = FilterError;
+        session.OnlyMatches    = OnlyMatches;
+        session.HasFilterBoxes = Columns.AreVisible;
+    }
+
     // ── Apply command-line settings ───────────────────────────────────────────
+
+    private AppArgs _args = new();
 
     public void ApplyArgs(AppArgs args)
     {
+        _args = args;
         if (!string.IsNullOrEmpty(args.Ip))          IpAddress         = args.Ip;
         if (args.Port.HasValue)                      Port              = args.Port.Value.ToString();
         if (!string.IsNullOrEmpty(args.Path))        LogFilePath       = args.Path;
@@ -849,6 +897,10 @@ public sealed class AppArgs
     public string? DecoderPath { get; set; }
     public int?    FileCount   { get; set; }
     public int?    RowCount    { get; set; }
+
+    /// <summary>True if the program goes straight to the list, without the start screen.</summary>
+    public bool HasStartValues => AutoConnect || FileCount is not null || RowCount is not null || Port is not null
+        || !string.IsNullOrEmpty(Ip) || !string.IsNullOrEmpty(Path) || !string.IsNullOrEmpty(WindowTitle) || !string.IsNullOrEmpty(DecoderPath);
 
     public static AppArgs Parse(string[] args)
     {

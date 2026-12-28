@@ -24,10 +24,11 @@ public sealed class CsvExportService
     public const long MaxFileSizeBytes = 500L * 1024 * 1024; // 500 MB
 
     private const string Header = "# PLCScribe-Protokoll, Format 2\r\n# Hinzugefügt;Zeit;Text;Daten\r\n";
+    public const int DefaultFileCount = 4;
     private const string DetailPrefix = "    # ";
 
     private string _logFilePath = "";
-    private int _maxFileCount = 4;
+    private int _maxFileCount = DefaultFileCount;
     private readonly object _lock = new();
 
     public string LogFilePath

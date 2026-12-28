@@ -6,6 +6,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using PLCScribe.Models;
+using PLCScribe.Services;
 using PLCScribe.ViewModels;
 
 namespace PLCScribe.Views;
@@ -126,10 +127,10 @@ internal sealed class LogListColumns
     {
         var item = new MenuItem
         {
-            Header    = name.Replace("_", "__"), // a single one would mark a shortcut
+            Header      = name.Replace("_", "__"), // a single one would mark a shortcut
             IsCheckable = true,
-            IsChecked = isVisible,
-            IsEnabled = !isVisible || Visible.Count > 1 // one column has to stay
+            IsChecked   = isVisible,
+            IsEnabled   = !isVisible || Visible.Count > 1 // one column has to stay
         };
         item.Click += (_, _) => click();
         return item;
@@ -156,7 +157,7 @@ internal sealed class LogListColumns
     }
 
     /// <summary>Adds a column for a decoded field behind "Daten" and the fields that are there already.</summary>
-    private void AddField(string name)
+    private GridViewColumn AddField(string name)
     {
         var field  = _filters.AddField(name);
         var column = new GridViewColumn
@@ -168,6 +169,32 @@ internal sealed class LogListColumns
         _all.Insert(_all.FindLastIndex(c => Of(c).Kind is ColumnKind.Data or ColumnKind.Field) + 1, column);
         FollowWidth(column);
         Show(column);
+        FitText();
+        return column;
+    }
+
+    // ── Last session ──────────────────────────────────────────────────────────
+
+    /// <summary>The visible columns for the next session. Filters for a time are not kept, they would hide all new entries.</summary>
+    public List<ColumnSettings> Save() => Visible.Select(column =>
+    {
+        var log = Of(column);
+        return new ColumnSettings(log.Name, column.ActualWidth, log.Kind is ColumnKind.Added or ColumnKind.Time ? "" : log.FilterText,
+                                  log.Kind == ColumnKind.Field);
+    }).ToList();
+
+    public void Restore(IReadOnlyList<ColumnSettings> columns)
+    {
+        var known = columns.Select(c => (Settings: c, Column: c.IsField ? AddField(c.Name) : _all.Find(a => Of(a).Name == c.Name)))
+                           .Where(c => c.Column is not null).ToList();
+        if (known.Count == 0) return;
+        Visible.Clear();
+        foreach (var (settings, column) in known)
+        {
+            column!.Width = settings.Width;
+            Of(column).FilterText = settings.Filter;
+            Visible.Add(column);
+        }
         FitText();
     }
 
