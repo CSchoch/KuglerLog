@@ -277,7 +277,8 @@ public sealed class TraceView : FrameworkElement
         return new Size(double.IsInfinity(available.Width) ? 400 : available.Width, height);
     }
 
-    private double MarkedHeight => _bookmarks.Count > 0 ? BookmarkHeight : 0;
+    // Not for bookmarks from older log files, which are outside of these curves
+    private double MarkedHeight => _bookmarks.Exists(b => b.Time >= FullFrom && b.Time <= FullTo) ? BookmarkHeight : 0;
 
     protected override Size ArrangeOverride(Size size) => size;
 
@@ -560,7 +561,7 @@ public sealed class TraceView : FrameworkElement
     /// <summary>A star with the comment beside it, and a line through everything above.</summary>
     private void DrawBookmarks(DrawingContext dc, Look look)
     {
-        if (_bookmarks.Count == 0) return;
+        if (_marked.Height == 0) return;
         var title = Text("Lesezeichen", look.Text);
         dc.DrawText(title, new Point(Left - 9 - title.Width, _marked.Top + 2));
         dc.PushClip(new RectangleGeometry(new Rect(new Point(Left, Top), _marked.BottomRight)));

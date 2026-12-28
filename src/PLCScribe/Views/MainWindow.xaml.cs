@@ -36,13 +36,10 @@ public partial class MainWindow : Window
         };
         vm.IsListInUse = () => !FollowsNewest;
 
-        _allColumns = ((GridView)lvLog.View).Columns.ToList();
-        // Also when the user drags another column
-        foreach (var column in _allColumns.Where(c => c != colText))
-            ((System.ComponentModel.INotifyPropertyChanged)column).PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(GridViewColumn.ActualWidth)) FitTextColumn();
-            };
+        _columns = new LogListColumns(lvLog, colText, vm.Columns, () => Task.FromResult(vm.FieldNames));
+        _columns.FilterCompleted += () => _ = vm.ApplyFilterAsync();
+        _columns.LeftFilter      += FocusEntries;
+        _columns.StarClicked     += EditBookmark;
 
         _jumpTimeout.Tick += (_, _) => JumpTo("");
 
@@ -59,9 +56,14 @@ public partial class MainWindow : Window
         _ = _vm.FindUsbDriveAsync();
     }
 
-    /// <summary>Warns before entries are lost that could not be written to the log file.</summary>
+    /// <summary>Warns before changes in the decoder are lost, or entries that could not be written to the log file.</summary>
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!MayLoseDecoder())
+        {
+            e.Cancel = true;
+            return;
+        }
         int unsaved = _vm.RetrySave();
         if (unsaved == 0) return;
 
@@ -72,8 +74,38 @@ public partial class MainWindow : Window
         e.Cancel = answer != MessageBoxResult.Yes;
     }
 
+    // ── Last session ──────────────────────────────────────────────────────────
+
+    /// <summary>Looks like the last session: address, filters, columns and place of the window.</summary>
+    public void Restore(Services.SessionSettings session)
+    {
+        _columns.Restore(session.Columns);
+        if (session.Window is not { } place) return;
+        Width  = place.Width;
+        Height = place.Height;
+        // The screen may be gone
+        var screens = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                               SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (screens.Contains(place.Left + 50, place.Top) && screens.Contains(place.Left + 150, place.Top + 100))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            (Left, Top) = (place.Left, place.Top);
+        }
+        if (place.IsMaximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>Notes everything for the next session. Only while the window is still there.</summary>
+    public void SaveTo(Services.SessionSettings session)
+    {
+        _vm.SaveTo(session);
+        session.Columns = _columns.Save();
+        var place = RestoreBounds; // without being minimized or maximized
+        session.Window = new(place.Left, place.Top, place.Width, place.Height, WindowState == WindowState.Maximized);
+    }
+
     private void OnClosed(object? sender, EventArgs e)
     {
+        _decoderEditor?.Close();
         _vm.Dispose();
     }
 
@@ -156,6 +188,7 @@ public partial class MainWindow : Window
 
     private void LvLog_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (e.OriginalSource is not ScrollViewer { TemplatedParent: ListView }) return; // a filter box scrolls its text
         _visibleRows = e.ViewportHeight;
         if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight) ClearMissed(); // the newest entry is visible
         if (e.ViewportHeightChange != 0)
@@ -242,6 +275,21 @@ public partial class MainWindow : Window
             tbSearch.SelectAll();
             e.Handled = true;
         }
+        else if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            EditBookmark();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F3)
+        {
+            GoToMatch(forward: Keyboard.Modifiers != ModifierKeys.Shift);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && tbSearch.IsKeyboardFocused)
+        {
+            GoToMatch(forward: true);
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape && tbSearch.IsKeyboardFocused && _vm.SearchText != "")
         {
             _vm.ClearSearch();
@@ -253,10 +301,10 @@ public partial class MainWindow : Window
     private void CopySelectedRows()
     {
         if (lvLog.SelectedItems.Count == 0) return;
-        var columns  = ((GridView)lvLog.View).Columns.Select(c => (string)c.Header).ToList();
+        var columns  = _columns.VisibleColumns.ToList();
         var selected = lvLog.SelectedItems.Cast<LogEntry>().ToHashSet(); // in the order of the clicks
         var lines    = _vm.FilteredEntries.Where(selected.Contains)
-                          .Select(entry => string.Join('\t', columns.Select(c => CellText(entry, c))));
+                          .Select(entry => string.Join('\t', columns.Select(c => c.CellText(entry).Replace('\t', ' '))));
         try
         {
             Clipboard.SetDataObject(string.Join(Environment.NewLine, lines), copy: true);
@@ -268,15 +316,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string CellText(LogEntry entry, string column) => column switch
-    {
-        "Hinzugefügt" => entry.AddedFormatted,
-        "Zeit"        => entry.DeviceTimeFormatted,
-        "Text"        => entry.Text.Replace('\t', ' '),
-        "Daten"       => entry.Data.Trim().ReplaceLineEndings("; ").Replace('\t', ' '), // one line for each entry
-        _             => entry.EntryTypeLabel
-    };
-
     // ── Typing in the list jumps to an entry ──────────────────────────────────
 
     // Two seconds without a key start a new search text, as in the Delphi version
@@ -285,6 +324,7 @@ public partial class MainWindow : Window
 
     private void LvLog_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
         if (e.Text.Length == 0 || char.IsControl(e.Text[0])) return;
         JumpTo(_jumpText + e.Text);
         e.Handled = true;
@@ -292,6 +332,7 @@ public partial class MainWindow : Window
 
     private void LvLog_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
         if (e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown)
         {
             // The focus may be on the list or on another row, for example after a menu or a filter
@@ -331,7 +372,7 @@ public partial class MainWindow : Window
         if (typed == "") return;
         _jumpTimeout.Start();
 
-        int index = EntryJump.Find(_vm.FilteredEntries, typed, _vm.SearchScope, Math.Max(0, start));
+        int index = EntryJump.Find(_vm.FilteredEntries, typed, Math.Max(0, start));
         tbJump.Text = index >= 0 ? typed : $"{typed}  (nicht gefunden)";
         if (index < 0) return;
         lvLog.SelectedIndex = index;
@@ -348,63 +389,127 @@ public partial class MainWindow : Window
         (lvLog.ItemContainerGenerator.ContainerFromIndex(lvLog.SelectedIndex) as ListViewItem)?.Focus();
     }
 
-    // ── Hide and show columns (right click on the header) ─────────────────────
+    // ── Columns and their filters ─────────────────────────────────────────────
 
-    private readonly List<GridViewColumn> _allColumns;
+    private readonly LogListColumns _columns;
+    internal LogListColumns Columns => _columns;
 
-    private void ColumnMenu_Opened(object sender, RoutedEventArgs e)
+    private void ColumnMenu_Opened(object sender, RoutedEventArgs e) => _columns.FillMenu(columnMenu);
+
+    private void MiColumns_SubmenuOpened(object sender, RoutedEventArgs e)
     {
-        var menu    = (ContextMenu)sender;
-        var visible = ((GridView)lvLog.View).Columns;
-        menu.Items.Clear();
-        foreach (var column in _allColumns)
+        if (e.OriginalSource == miColumns) _columns.FillMenu(miColumns); // not for the submenu in it
+    }
+
+    private void LvLog_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (LogListColumns.IsInHeader(e.OriginalSource)) return;
+        miFilterValue.IsEnabled = _columns.PrepareFilter(e);
+        bool isMarked = lvLog.SelectedItem is LogEntry entry && _vm.Marks.Find(entry) is not null;
+        miBookmark.IsEnabled        = lvLog.SelectedItem is not null;
+        miBookmark.Header           = isMarked ? "Lesezeichen bearbeiten…" : "Lesezeichen setzen…";
+        miDeleteBookmark.Visibility = isMarked ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void MiFilterValue_Click(object sender, RoutedEventArgs e) => _columns.FilterByValue();
+
+    /// <summary>Gives the focus from a filter box to the selected entry.</summary>
+    private void FocusEntries()
+    {
+        if (lvLog.SelectedIndex < 0 && lvLog.Items.Count > 0) lvLog.SelectedIndex = lvLog.Items.Count - 1; // the newest one
+        FocusSelectedEntry();
+    }
+
+    // ── Next and previous match ───────────────────────────────────────────────
+
+    private void BtNext_Click(object sender, RoutedEventArgs e) => GoToMatch(forward: true);
+    private void BtPrevious_Click(object sender, RoutedEventArgs e) => GoToMatch(forward: false);
+
+    private void GoToMatch(bool forward)
+    {
+        if (_vm.SearchText == "")
         {
-            bool isVisible = visible.Contains(column);
-            var item = new MenuItem
+            tbSearch.Focus();
+            return;
+        }
+        int index = _vm.FindMatch(lvLog.SelectedIndex, forward);
+        _vm.StatusText = index < 0 ? $"„{_vm.SearchText}“ nicht gefunden" : "";
+        if (index < 0) return;
+        lvLog.SelectedIndex = index;
+        lvLog.ScrollIntoView(lvLog.SelectedItem);
+        Stop(); // also if the entry was selected already
+    }
+
+    // ── Bookmarks ─────────────────────────────────────────────────────────────
+
+    private BookmarkListWindow? _bookmarkWindow;
+    private SavedLogWindow? _bookmarkLog; // shows entries that are not in the list any more
+    private string _bookmarkLogPath = "";
+
+    private void EditBookmark()
+    {
+        if (bookmarkEditor.IsOpen) return;
+        if (lvLog.SelectedItem is not LogEntry entry) _vm.StatusText = "Zuerst einen Eintrag auswählen.";
+        else if (entry.RawBytes is not null) _vm.StatusText = "Kein Lesezeichen möglich, denn Rohdaten stehen nicht in der Protokolldatei.";
+        else
+        {
+            Stop(); // the list must not move below the editor
+            _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, Bookmark.For(entry));
+        }
+    }
+
+    private void MiBookmark_Click(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, EditBookmark); // the closing menu would close it again
+
+    private void MiDeleteBookmark_Click(object sender, RoutedEventArgs e)
+    {
+        if (lvLog.SelectedItem is LogEntry entry && _vm.Bookmarks.Remove(Bookmark.For(entry)) is not "" and var error)
+            _columns.EditBookmark(bookmarkEditor, _vm.Bookmarks, Bookmark.For(entry), error);
+    }
+
+    // Later, because the closing window itself moves the focus
+    private void BookmarkEditor_Closed(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Input, FocusListIfFree);
+
+    private void MiBookmarks_Click(object sender, RoutedEventArgs e)
+    {
+        if (_bookmarkWindow is null)
+        {
+            _bookmarkWindow = new BookmarkListWindow(_vm, showFiles: false) { Owner = this };
+            _bookmarkWindow.Closed += (_, _) => _bookmarkWindow = null;
+            _bookmarkWindow.Chosen += GoTo;
+            _bookmarkWindow.Show();
+        }
+        _bookmarkWindow.Activate();
+    }
+
+    /// <summary>Shows the entry of a bookmark in the list, or in its log file if it has left the list.</summary>
+    private void GoTo(Bookmark bookmark)
+    {
+        if (_vm.FindEntry(bookmark) is { } entry) SelectEntry(entry);
+        else if (_vm.FindLogFile(bookmark) is not { } path) _vm.StatusText = "Die Protokolldatei mit diesem Eintrag ist nicht mehr vorhanden.";
+        else
+        {
+            // Opened again if the entry was written after opening
+            if (_bookmarkLog is null || _bookmarkLogPath != path || !_bookmarkLog.Contains(bookmark))
             {
-                Header    = column.Header,
-                IsChecked = isVisible,
-                IsEnabled = !isVisible || visible.Count > 1 // one column has to stay
-            };
-            item.Click += (_, _) => ToggleColumn(column);
-            menu.Items.Add(item);
+                var window = _bookmarkLog = new SavedLogWindow([path]);
+                _bookmarkLogPath = path;
+                window.Closed += (_, _) =>
+                {
+                    if (_bookmarkLog == window) _bookmarkLog = null;
+                };
+                window.Show();
+            }
+            _bookmarkLog.Activate();
+            _ = _bookmarkLog.GoToAsync(bookmark);
         }
     }
 
-    private void ToggleColumn(GridViewColumn column)
-    {
-        var visible = ((GridView)lvLog.View).Columns;
-        if (!visible.Remove(column))
-        {
-            // Back to its place: behind the nearest visible column that comes before it
-            int position = 0;
-            foreach (var before in _allColumns.TakeWhile(c => c != column))
-                position = Math.Max(position, visible.IndexOf(before) + 1);
-            visible.Insert(position, column);
-        }
-        FitTextColumn();
-    }
-
-    // ── Column width ──────────────────────────────────────────────────────────
-
-    private void LvLog_SizeChanged(object sender, SizeChangedEventArgs e) => FitTextColumn();
-
-    /// <summary>Gives the "Text" column the width that the other columns leave.</summary>
-    private void FitTextColumn()
-    {
-        const double border = 16, minimum = 100; // frame of the list and left edge of the rows
-        double others = ((GridView)lvLog.View).Columns.Where(c => c != colText).Sum(c => c.ActualWidth);
-        double free = lvLog.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - border;
-        colText.Width = Math.Max(minimum, free);
-    }
-
-    // ── Data window: double-click, Enter or the link in the "Daten" column ───
-
-    private DataDisplayWindow? _dataWindow; // stays open next to the main window
+    // ── Data below the list: double-click, Enter or the link in the "Daten" column ───
 
     private void LvLog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (lvLog.SelectedItem is LogEntry entry) ShowData(entry);
+        if (!LogListColumns.IsInHeader(e.OriginalSource) && lvLog.SelectedItem is LogEntry entry) ShowData(entry);
     }
 
     private void BtData_Click(object sender, RoutedEventArgs e)
@@ -417,27 +522,21 @@ public partial class MainWindow : Window
 
     private void ShowData(LogEntry entry)
     {
-        if (_dataWindow is null)
-        {
-            if (!entry.HasData) return;
-            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel())
-            {
-                Owner         = this,
-                ShowActivated = false // the arrow keys stay in the list and show the next entries
-            };
-            _dataWindow.Closed += (_, _) => _dataWindow = null;
-            _dataWindow.CurveRequested += (_, name) => ShowTrace(name);
-            _dataWindow.Show();
-        }
-        _dataWindow.ShowEntry(entry);
+        dataPanel.Open(entry);
+        lvLog.UpdateLayout(); // the panel takes its space from the list
+        lvLog.ScrollIntoView(entry);
     }
 
-    /// <summary>While the data window is open, it follows the selection.</summary>
+    private void DataPanel_CurveRequested(object? sender, string name) => ShowTrace(name);
+
+    private void DataPanel_Closed(object? sender, EventArgs e) => FocusEntries();
+
+    /// <summary>While the data are shown, they follow the selection.</summary>
     private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count == 0 || e.AddedItems[^1] is not LogEntry entry) return;
         Stop();
-        _dataWindow?.ShowEntry(entry);
+        dataPanel.Follow(entry);
         if (_traceWindow is not null && _traceEntries.IndexOf(entry) is var row and >= 0) _traceWindow.ShowRow(row);
     }
 
@@ -553,8 +652,45 @@ public partial class MainWindow : Window
 
     private void BtExtras_Click(object sender, RoutedEventArgs e)
     {
+        foreach (MenuItem item in miLook.Items) item.IsChecked = (Services.Look)item.Tag == _vm.Look;
         extrasMenu.PlacementTarget = btExtras;
         extrasMenu.IsOpen = true;
+    }
+
+    private void MiStart_Click(object sender, RoutedEventArgs e) => ((App)Application.Current).ShowStart(this);
+
+    // ── Last addresses ────────────────────────────────────────────────────────
+
+    private void BtAddresses_Click(object sender, RoutedEventArgs e) => ShowAddresses();
+
+    private void TbIp_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Down) return;
+        ShowAddresses();
+        e.Handled = true;
+    }
+
+    private void ShowAddresses()
+    {
+        addressMenu.Items.Clear();
+        foreach (string address in Services.AppSettings.Load().Addresses)
+        {
+            var item = new MenuItem { Header = address };
+            item.Click += (_, _) => _vm.UseAddress(address);
+            addressMenu.Items.Add(item);
+        }
+        if (addressMenu.Items.Count == 0) addressMenu.Items.Add(new MenuItem { Header = "Noch keine Adressen", IsEnabled = false });
+        addressMenu.PlacementTarget = tbIp;
+        addressMenu.IsOpen = true;
+    }
+
+    private void MiLook_Click(object sender, RoutedEventArgs e)
+    {
+        var look = (Services.Look)((MenuItem)sender).Tag;
+        App.SetLook(look);
+        _vm.SetLook(look);
+        // The list gets a new scroll bar and would start at the oldest entry
+        if (lvLog.SelectedItem is { } selected) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => lvLog.ScrollIntoView(selected));
     }
 
     // ── Context menu handlers ─────────────────────────────────────────────────
@@ -567,16 +703,38 @@ public partial class MainWindow : Window
         // The current number may be another one, given by -RowCount
         foreach (int rows in ListRowChoices.Append(_vm.ListRows).Distinct().Order())
         {
-            var item = new MenuItem { Header = rows.ToString("N0", German), IsChecked = rows == _vm.ListRows };
+            var item = new MenuItem { Header = rows.ToString("N0", German), IsCheckable = true, IsChecked = rows == _vm.ListRows };
             item.Click += (_, _) => _vm.SetListRows(rows);
             miListRows.Items.Add(item);
         }
     }
 
-    private void MiDecoder_Click(object sender, RoutedEventArgs e)
+    private DecoderEditorWindow? _decoderEditor;
+
+    private void MiDecoder_Click(object sender, RoutedEventArgs e) => ShowDecoderEditor();
+
+    private void ShowDecoderEditor()
     {
-        var dlg = new DecoderEditorWindow(_vm) { Owner = this };
-        dlg.ShowDialog();
+        if (_decoderEditor is null)
+        {
+            // Without an owner, so that it can lie behind the main window
+            _decoderEditor = new DecoderEditorWindow(_vm);
+            _decoderEditor.Closed += (_, _) => _decoderEditor = null;
+            _decoderEditor.Show();
+        }
+        _decoderEditor.Activate();
+    }
+
+    /// <summary>Asks if the decoder has changes that are not saved. Shows them if the user wants to keep them.</summary>
+    private bool MayLoseDecoder()
+    {
+        if ((_decoderEditor?.Draft ?? _vm.DecoderDraft) is not { IsChanged: true }) return true;
+        var answer = MessageBox.Show(this,
+            "Die Änderungen im Decoder sind nicht gespeichert und gehen beim Schließen verloren. Trotzdem schließen?",
+            "PLCScribe", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer == MessageBoxResult.Yes) return true;
+        ShowDecoderEditor();
+        return false;
     }
 
     private void MiImport_Click(object sender, RoutedEventArgs e)

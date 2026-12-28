@@ -250,24 +250,63 @@ public sealed class SavedLog : ITraceRows, IDisposable
         }
     }
 
+    /// <summary>Rows of the entries with these bookmarks. -1 for a bookmark without an entry, such as one between two entries.</summary>
+    public int[] FindRows(IReadOnlyList<Bookmark> bookmarks)
+    {
+        var rows  = new Dictionary<Bookmark, int>();
+        var marks = new BookmarkSet(bookmarks);
+        for (int row = 0; row < _items.Length && rows.Count < bookmarks.Count; row++)
+            if (marks.Contains(AddedOf(row)) && marks.Find(AddedOf(row), DeviceOf(row), FileOf(row)) is { } bookmark)
+                rows.TryAdd(bookmark.Place(), row);
+        return bookmarks.Select(b => rows.GetValueOrDefault(b.Place(), -1)).ToArray();
+    }
+
+    /// <summary>Row of a bookmark, or the last one before it. -1 if everything is later.</summary>
+    public int FindRowAt(Bookmark bookmark) =>
+        FindRows([bookmark])[0] is var row and >= 0 ? row : Array.FindLastIndex(_items, i => i.Added <= bookmark.Added.Ticks);
+
     /// <summary>Rows that match the filter, or null if it lets everything through.</summary>
     public Task<int[]?> FilterAsync(EntryFilter filter, CancellationToken token) => Task.Run(() =>
     {
-        bool all = filter is { Controller: true, App: true, Error: true, Binary: true };
-        if (all && filter.Search == "") return null;
+        if (filter.IsEmpty) return null;
 
+        bool needsText = filter.NeedsText;
+        var names = _files.Select(f => Path.GetFileName(f.Path)).ToArray();
         var parts = new ConcurrentDictionary<int, List<int>>();
         ForEachPart(Count, token, (part, from, to) =>
         {
             var found = new List<int>();
             var reader = new Reader(this, Reader.BulkSize);
             for (int row = from; row < to; row++)
-                if (filter.MatchesType(_items[row].Type) && (filter.Search == "" || filter.Matches(reader.Read(row))))
+            {
+                var item = _items[row];
+                string name = names[item.File];
+                if (filter.MatchesKnown(item.Type, new DateTime(item.Added), name) && (!needsText || reader.MatchesText(row, filter, name)))
                     found.Add(row);
+            }
             parts[part] = found;
         });
         return parts.OrderBy(p => p.Key).SelectMany(p => p.Value).ToArray();
     }, token);
+
+    /// <summary>Names of all decoded fields in the files. Reads the files completely.</summary>
+    public Task<HashSet<string>> FindFieldsAsync(CancellationToken token) => Task.Run(() =>
+    {
+        var names = new HashSet<string>();
+        ForEachPart(Count, token, (_, from, to) =>
+        {
+            var found  = new HashSet<string>();
+            var reader = new Reader(this, Reader.BulkSize);
+            for (int row = from; row < to; row++)
+                if (HasFields(_items[row])) reader.AddFieldNames(row, found);
+            lock (names) names.UnionWith(found);
+        });
+        return names;
+    }, token);
+
+    // Samples are no fields, and details of the program such as an error report aren't either
+    private static bool HasFields(Item item) =>
+        !item.IsPlain && item.Type.HasFlag(EntryType.Controller) && !item.Type.HasFlag(EntryType.Binary);
 
     /// <summary>Works on parts of the rows on all processor cores.</summary>
     internal static void ForEachPart(int count, CancellationToken token, Action<int, int, int> work)
@@ -322,6 +361,52 @@ public sealed class SavedLog : ITraceRows, IDisposable
             }
             int telegramType = device == DateTime.MinValue ? 0 : !hasDate ? 1 : data.Length > 0 || bytes.Length > 0 ? 3 : 2;
             return LogEntry.Create(added, device, entryText, data.ToString(), telegramType, item.Type, showDate: true, dataType, bytes);
+        }
+
+        /// <summary>Checks the parts of a filter that need the text. Much faster than reading an entry for it.</summary>
+        public bool MatchesText(int row, EntryFilter filter, string file)
+        {
+            var item  = log._items[row];
+            var added = new DateTime(item.Added);
+            if (item.Type.HasFlag(EntryType.Binary)) return filter.MatchesText(FilterRow.Of(Read(row), file)); // samples are in other lines
+
+            var line = Line(item, out _);
+            if (item.IsPlain) return filter.MatchesText(new FilterRow { Added = added, Text = line, Type = item.Type, File = file });
+
+            var fields = new LogFields(line);
+            fields.Next(out _);
+            fields.Next(out var time);
+            fields.Next(out var message);
+            var device = LogLine.ReadDeviceTime(time, added, out bool hasDate);
+            var data   = filter.NeedsData ? ReadData(ref fields, line.Length) : default;
+            return filter.MatchesText(new FilterRow
+            {
+                Added = added, DeviceTime = device, HasDeviceDate = hasDate, Text = message, Data = data, Type = item.Type, File = file
+            });
+        }
+
+        private char[] _data = [];
+
+        /// <summary>The remaining fields of a line, one in each line. Valid until the next call.</summary>
+        private ReadOnlySpan<char> ReadData(ref LogFields fields, int lineLength)
+        {
+            if (_data.Length <= lineLength) _data = new char[lineLength * 2 + 1];
+            int length = 0;
+            while (fields.Next(out var field))
+            {
+                field.CopyTo(_data.AsSpan(length));
+                length += field.Length;
+                _data[length++] = '\n';
+            }
+            return _data.AsSpan(0, length);
+        }
+
+        public void AddFieldNames(int row, HashSet<string> names)
+        {
+            var line   = Line(log._items[row], out _);
+            var fields = new LogFields(line);
+            for (int i = 0; i < 3; i++) fields.Next(out _);
+            DataFields.AddNames(ReadData(ref fields, line.Length), names);
         }
 
         /// <summary>First line of an entry without the line break. Valid until the next call.</summary>

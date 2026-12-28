@@ -10,7 +10,7 @@ namespace PLCScribe.Tests.Services;
 public sealed class SavedLogTests : IDisposable
 {
     private static readonly DateTime Time = new(2026, 12, 24, 10, 0, 0, 5);
-    private static readonly EntryFilter Everything = new(true, true, true, true, "", SearchScope.All);
+    private static readonly EntryFilter Everything = new(true, true, true, true, "", []);
     private static CancellationToken None => TestContext.Current.CancellationToken;
 
     private readonly TempFolder _folder = new();
@@ -179,6 +179,59 @@ public sealed class SavedLogTests : IDisposable
         Assert.Equal(onlyApp.Order(), onlyApp);
         int[]? byTime = await log.FilterAsync(Everything with { Controller = false, Search = "10:00:01" }, None);
         Assert.Equal([1], byTime!);
+    }
+
+    [Fact]
+    public async Task Entries_of_bookmarks_are_found()
+    {
+        string first = _folder.File("Log.txt"), second = _folder.File("B.txt");
+        File.WriteAllText(first, "24.12.2026 10:00:00:000;24.12.2026 09:00:00:000;a\r\n24.12.2026 10:00:00:000;;b\r\n24.12.2026 10:05:00:000;;c\r\n");
+        File.WriteAllText(second, "24.12.2026 10:00:00:000;;d\r\n");
+        using var log = await SavedLog.OpenAsync([first, second], None);
+        var time = new DateTime(2026, 12, 24, 10, 0, 0);
+        string TextOf(int row) => row < 0 ? "" : log.Read(row).Text;
+
+        var b       = new Bookmark(time, DateTime.MinValue, "x", first);
+        var between = new Bookmark(time.AddMinutes(1), time.AddMinutes(1), "", first);
+        Assert.Equal(["b", "", "d", "a"], log.FindRows([b, between, b with { File = second }, new Bookmark(time, time.AddHours(-1))]).Select(TextOf));
+        Assert.Equal("b", TextOf(log.FindRowAt(b)));
+        Assert.Equal(time, log.AddedOf(log.FindRowAt(between)));
+        Assert.Equal(-1, log.FindRowAt(new Bookmark(time.AddDays(-1), time)));
+
+        var marked = Everything with { Marked = new BookmarkSet([b with { File = "" }, between]) };
+        Assert.Equal(["b", "d"], (await log.FilterAsync(marked, None))!.Select(TextOf).Order()); // the time is the same in both files
+    }
+
+    [Fact]
+    public async Task Columns_and_decoded_fields_can_be_filtered()
+    {
+        string first = _folder.File("Log.txt"), second = _folder.File("B.txt");
+        File.WriteAllText(first,
+            "24.12.2026 10:00:00:000;24.12.2026 09:00:00:000;Wiegen;r_X: 5;\"s_Y: a;b\"\r\n"
+            + "24.12.2026 10:01:00:000;09:01:00:000;Wiegen;r_X: 12,5\r\n"
+            + "von Hand geändert r_X: 7\r\n"
+            + "24.12.2026 10:02:00:000;;Störung;z: 1\r\n    # Art: Programm, Fehler\r\n"
+            + "24.12.2026 10:03:00:000;24.12.2026 10:03:00:000;Achse\r\n"
+            + "    # Art: Steuerung, Binär\r\n    # Trace 1 ab Wert 0 alle 10 ms: x\r\n    # 17\r\n");
+        File.WriteAllText(second, "24.12.2026 11:00:00:000;;Ende\r\n");
+        using var log = await SavedLog.OpenAsync([first, second], None);
+
+        async Task Check(ColumnKind kind, string input, string column, params int[] expected)
+        {
+            var filter = Everything with { Columns = [ColumnFilter.Create(kind, column, input, out _)!] };
+            Assert.Equal((IEnumerable<int>)expected, await log.FilterAsync(filter, None));
+        }
+
+        await Check(ColumnKind.Field, ">5", "r_X", 1);
+        await Check(ColumnKind.Field, "a;b", "s_Y", 0);
+        await Check(ColumnKind.Time, "24.12.2026 9:00-9:30", "", 0, 1);
+        await Check(ColumnKind.Added, "10:00", "", 0);
+        await Check(ColumnKind.File, "b.txt", "", 5);
+        await Check(ColumnKind.Text, "hand", "", 2);
+        await Check(ColumnKind.Data, "z", "", 3);
+        int[]? sample = await log.FilterAsync(Everything with { Search = "17" }, None);
+        Assert.Equal([4], sample!);
+        Assert.Equal(["r_X", "s_Y"], (await log.FindFieldsAsync(None)).Order()); // not of errors and samples
     }
 
     [Theory]

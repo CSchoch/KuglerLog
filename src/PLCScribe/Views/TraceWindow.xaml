@@ -23,10 +23,10 @@
         </DataTemplate>
     </Window.Resources>
     <DockPanel>
-        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
             <!-- Only for the running list: it is recorded all the time, here the picture is held or runs along -->
             <StackPanel x:Name="endless" Orientation="Horizontal" Margin="0,0,10,0">
-                <Border BorderThickness="1" BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                <Border BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                         Margin="6,0,0,0" Padding="8,2" MinWidth="160" VerticalAlignment="Center">
                     <TextBlock x:Name="tbState" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                 </Border>
@@ -34,18 +34,18 @@
                         AutomationProperties.Name="Start" ToolTip="Start: Die Kurven laufen mit den neuen Werten mit"/>
                 <Button x:Name="btStop" Content="■" Style="{StaticResource BarButton}" Click="BtStop_Click"
                         AutomationProperties.Name="Stopp" ToolTip="Stopp: Die Kurven bleiben stehen. Das Protokoll wird weiter geschrieben."/>
-                <Label Content="_Zeitfenster:" Target="{Binding ElementName=cbWindow}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                <Label Content="_Zeitfenster:" Target="{Binding ElementName=cbWindow}" Style="{StaticResource BarLabel}" Margin="6,0,0,0"/>
                 <ComboBox x:Name="cbWindow" SelectionChanged="CbWindow_SelectionChanged" VerticalAlignment="Center" MinWidth="80"
                           DisplayMemberPath="Text"/>
             </StackPanel>
-            <ToggleButton x:Name="btSignals" Content="_Signale…" Style="{StaticResource BarButton}" Margin="6,4,0,4"/>
+            <ToggleButton x:Name="btSignals" Content="_Signale…" Style="{StaticResource BarToggle}" Margin="6,4,0,4"/>
             <Button Content="_Autoskalierung" Style="{StaticResource BarButton}" Click="BtScale_Click"
                     ToolTip="Alle sichtbaren Werte füllen wieder die Höhe des Diagramms"/>
             <Button Content="Alles _zeigen" Style="{StaticResource BarButton}" Click="BtAll_Click"
                     ToolTip="Den ganzen Zeitraum zeigen (Pos1)"/>
             <Button Content="Zoom z_urück" Style="{StaticResource BarButton}" Click="BtBack_Click"
                     ToolTip="Zum vorigen Ausschnitt (Strg+Z)"/>
-            <ToggleButton x:Name="btTracks" Content="S_puren" Style="{StaticResource BarButton}" Click="Look_Click"
+            <ToggleButton x:Name="btTracks" Content="S_puren" Style="{StaticResource BarToggle}" Click="Look_Click"
                           ToolTip="Ein eigenes Diagramm für jedes Signal"/>
             <Button x:Name="btCursors" Content="_Cursor holen" Style="{StaticResource BarButton}" Click="BtCursors_Click"
                     ToolTip="Beide Messcursor in den sichtbaren Bereich setzen"/>
@@ -58,23 +58,24 @@
         <Popup x:Name="signalList" PlacementTarget="{Binding ElementName=btSignals}" Placement="Bottom" StaysOpen="False"
                IsOpen="{Binding IsChecked, ElementName=btSignals}" Opened="SignalList_Opened" Closed="SignalList_Closed"
                KeyDown="SignalList_KeyDown">
-            <Border Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
-                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="6">
+            <Border Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="6">
                 <DockPanel Width="320" Height="360">
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <Label Content="S_uchen:" Target="{Binding ElementName=tbSignal}"/>
+                        <Label Content="S_uchen:" Target="{Binding ElementName=tbSignal}" Style="{StaticResource BarLabel}"/>
                         <TextBox x:Name="tbSignal" Style="{StaticResource InputBox}" TextChanged="TbSignal_TextChanged"/>
                     </DockPanel>
                     <ListBox x:Name="lbSignals" AutomationProperties.Name="Signale" BorderThickness="0"
                              PreviewKeyDown="LbSignals_PreviewKeyDown">
                         <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="Padding" Value="4,1"/>
                                 <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
                             </Style>
                         </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSelected}" Focusable="False">
+                                <CheckBox IsChecked="{Binding IsSelected}" Focusable="False" Style="{StaticResource BarCheckBox}">
                                     <TextBlock Text="{Binding LabelWithCount}"/>
                                 </CheckBox>
                             </DataTemplate>
@@ -84,25 +85,9 @@
             </Border>
         </Popup>
 
-        <Popup x:Name="bookmarkEditor" PlacementTarget="{Binding ElementName=view}" Placement="Relative" StaysOpen="False"
-               KeyDown="BookmarkEditor_KeyDown">
-            <Border Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
-                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="8">
-                <StackPanel Width="300">
-                    <TextBlock><Run Text="Lesezeichen" FontWeight="Bold"/>  <Run x:Name="tbBookmarkTime"/></TextBlock>
-                    <Label Content="_Kommentar (optional):" Target="{Binding ElementName=tbComment}" Padding="0,6,0,2"/>
-                    <TextBox x:Name="tbComment" Padding="2"/>
-                    <TextBlock x:Name="tbBookmarkError" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Assertive"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                        <Button x:Name="btDeleteBookmark" Content="_Löschen" Padding="8,2" Click="BtDeleteBookmark_Click"/>
-                        <Button x:Name="btSaveBookmark" Content="_Speichern" Padding="8,2" Margin="6,0,0,0" IsDefault="True"
-                                Click="BtSaveBookmark_Click"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </Popup>
+        <local:BookmarkEditor x:Name="bookmarkEditor" PlacementTarget="{Binding ElementName=view}" Placement="Relative"/>
 
-        <Grid x:Name="picture" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+        <Grid x:Name="picture" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="150"/>
                 <RowDefinition Height="Auto"/>
@@ -139,20 +124,19 @@
             </ScrollViewer>
             <TextBlock x:Name="tbHint" Text="Werte werden gelesen…" TextWrapping="Wrap" Margin="100,20,30,70" IsHitTestVisible="False"
                        HorizontalAlignment="Center" VerticalAlignment="Center" Padding="8"
-                       Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"
-                       Background="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"/>
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"/>
             <local:RangeBar x:Name="valueBar" Grid.Column="1" Orientation="Vertical" Margin="2,0"
                             AutomationProperties.Name="Sichtbarer Wertebereich" ToolTip="Klammern ziehen zoomt die Werte des gewählten Signals"/>
             <local:RangeBar x:Name="timeBar" Grid.Row="1" Margin="66,2,0,2"
                             AutomationProperties.Name="Sichtbarer Zeitbereich" ToolTip="Klammern ziehen zoomt die Zeit"/>
 
             <GridSplitter Grid.Row="2" Grid.ColumnSpan="2" Height="5" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
-                          Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" AutomationProperties.Name="Höhe der Signaltabelle"/>
+                          Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}" AutomationProperties.Name="Höhe der Signaltabelle"/>
             <ListView x:Name="lbValues" Grid.Row="3" Grid.ColumnSpan="2" SelectionMode="Single" SelectionChanged="LbValues_SelectionChanged"
                       KeyDown="LbValues_KeyDown" AutomationProperties.Name="Signale im Diagramm">
                 <ListView.ItemContainerStyle>
-                    <Style TargetType="ListViewItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource TableRow}">
                         <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
                     </Style>
                 </ListView.ItemContainerStyle>

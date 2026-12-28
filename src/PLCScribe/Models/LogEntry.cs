@@ -63,7 +63,7 @@ public sealed class LogEntry
             EntryType          = entryType,
             AddedFormatted     = FormatAdded(added, showDate),
             DeviceTimeFormatted = FormatDeviceTime(deviceTime, showDate && HasDeviceDate(telegramType)),
-            EntryTypeLabel     = BuildTypeLabel(entryType),
+            EntryTypeLabel     = TypeLabel(entryType),
             DataType           = dataType,
             DataBytes          = dataBytes
         };
@@ -76,7 +76,7 @@ public sealed class LogEntry
         RawBytes       = telegram,
         EntryType      = EntryType.Controller | EntryType.Binary,
         AddedFormatted = FormatAdded(added, showDate),
-        EntryTypeLabel = BuildTypeLabel(EntryType.Controller | EntryType.Binary)
+        EntryTypeLabel = TypeLabel(EntryType.Controller | EntryType.Binary)
     };
 
     /// <summary>Entry for a group of samples. It is written to the log file, but not shown in the list.</summary>
@@ -90,7 +90,7 @@ public sealed class LogEntry
         EntryType           = EntryType.Controller | EntryType.Binary,
         AddedFormatted      = FormatAdded(added, showDate),
         DeviceTimeFormatted = FormatDeviceTime(samples.First, showDate),
-        EntryTypeLabel      = BuildTypeLabel(EntryType.Controller | EntryType.Binary)
+        EntryTypeLabel      = TypeLabel(EntryType.Controller | EntryType.Binary)
     };
 
     /// <summary>The same entry with its times formatted with or without date.</summary>
@@ -123,7 +123,22 @@ public sealed class LogEntry
 
     // Milliseconds after a colon as in the Delphi version, in the list and in the log file
     private static string Format(DateTime dt, bool showDate) =>
-        dt.ToString(showDate ? "dd.MM.yyyy HH:mm:ss:fff" : "HH:mm:ss:fff", CultureInfo.InvariantCulture);
+        dt.ToString(showDate ? DateTimeFormat : TimeFormat, CultureInfo.InvariantCulture);
+
+    private const string DateTimeFormat = "dd.MM.yyyy HH:mm:ss:fff", TimeFormat = "HH:mm:ss:fff";
+    public const int MaxTimeLength = 23;
+
+    /// <summary>Writes a time as the list shows it and returns its length, without creating a string.</summary>
+    public static int WriteTime(Span<char> target, DateTime dt, bool showDate)
+    {
+        dt.TryFormat(target, out int length, showDate ? DateTimeFormat : TimeFormat, CultureInfo.InvariantCulture);
+        return length;
+    }
+
+    private static readonly string[] TypeLabels = Enumerable.Range(0, 16).Select(i => BuildTypeLabel((EntryType)i)).ToArray();
+
+    /// <summary>Text of the "Typ" column.</summary>
+    public static string TypeLabel(EntryType type) => TypeLabels[(int)type & 0xF];
 
     private static string BuildTypeLabel(EntryType type)
     {

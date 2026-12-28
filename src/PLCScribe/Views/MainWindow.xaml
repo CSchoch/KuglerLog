@@ -3,7 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:PLCScribe.ViewModels"
         xmlns:local="clr-namespace:PLCScribe"
+        xmlns:services="clr-namespace:PLCScribe.Services"
         xmlns:helpers="clr-namespace:PLCScribe.Helpers"
+        xmlns:views="clr-namespace:PLCScribe.Views"
         Title="PLCScribe"
         Width="900" Height="560" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
@@ -12,19 +14,13 @@
         <!-- BindingProxy: exposes DataContext to ContextMenu (which lives outside the visual tree) -->
         <local:BindingProxy x:Key="Proxy" Data="{Binding}"/>
 
-        <Style x:Key="FilterMenuItem" TargetType="MenuItem">
+        <Style x:Key="FilterMenuItem" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
             <Setter Property="IsCheckable" Value="True"/>
         </Style>
 
-        <Style x:Key="FilterCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,12,0"/>
-        </Style>
-
         <Style x:Key="InfoBar" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+            <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
         </Style>
     </Window.Resources>
@@ -32,43 +28,53 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>  <!-- toolbar -->
-            <RowDefinition Height="*"/>     <!-- log list -->
+            <RowDefinition Height="2*" MinHeight="90"/>  <!-- log list -->
+            <RowDefinition Height="Auto"/>  <!-- line that changes the height of the data -->
+            <RowDefinition Height="0"/>     <!-- data of the selected entry, see DataPanel -->
             <RowDefinition Height="Auto"/>  <!-- text typed in the list -->
+            <RowDefinition Height="Auto"/>  <!-- what the filter hides -->
             <RowDefinition Height="Auto"/>  <!-- list follows or has stopped -->
             <RowDefinition Height="Auto"/>  <!-- result of the last action -->
         </Grid.RowDefinitions>
 
         <!-- ── Top bar ─────────────────────────────────────────────────── -->
-        <StackPanel Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+        <StackPanel Grid.Row="0" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
 
             <!-- Connection and actions; the actions move to their own line in a narrow window -->
             <WrapPanel Margin="6,4,6,0">
                 <StackPanel Orientation="Horizontal">
-                    <Label Content="_IP:" Target="{Binding ElementName=tbIp}" VerticalAlignment="Center"/>
-                    <TextBox x:Name="tbIp" Width="110">
+                    <Label Content="_IP:" Target="{Binding ElementName=tbIp}" Style="{StaticResource BarLabel}"/>
+                    <TextBox x:Name="tbIp" Width="110" PreviewKeyDown="TbIp_PreviewKeyDown">
                         <TextBox.Style>
                             <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
                                 <Setter Property="Text" Value="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
                                 <Setter Property="IsEnabled" Value="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
-                                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding AddressError}" Value="">
-                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource TextControlElevationBorderBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBox.Style>
                     </TextBox>
-                    <Label Content="_Port:" Target="{Binding ElementName=tbPort}" VerticalAlignment="Center"/>
+                    <Button x:Name="btAddresses" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ShapeButton}" Click="BtAddresses_Click"
+                            IsEnabled="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"
+                            ToolTip="Letzte Adressen (Pfeil nach unten)" AutomationProperties.Name="Letzte Adressen">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="addressMenu" Placement="Bottom"/>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Label Content="_Port:" Target="{Binding ElementName=tbPort}" Style="{StaticResource BarLabel}"/>
                     <TextBox x:Name="tbPort" Width="48">
                         <TextBox.Style>
                             <Style TargetType="TextBox" BasedOn="{StaticResource InputBox}">
                                 <Setter Property="Text" Value="{Binding Port, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"/>
                                 <Setter Property="IsEnabled" Value="{Binding IsConnectionRequested, Converter={StaticResource InvertBoolConverter}}"/>
-                                <Setter Property="BorderBrush" Value="{StaticResource ErrorBrush}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding PortError}" Value="">
-                                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource TextControlElevationBorderBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -83,17 +89,17 @@
                                  Margin="0,1,6,0" StrokeThickness="1.5">
                             <Ellipse.Style>
                                 <Style TargetType="Ellipse">
-                                    <Setter Property="Stroke" Value="#6B6B6B"/>
+                                    <Setter Property="Stroke" Value="{DynamicResource SystemFillColorNeutralBrush}"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsRetrying}" Value="True">
-                                            <Setter Property="Stroke" Value="{StaticResource ErrorBrush}"/>
+                                            <Setter Property="Stroke" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                            <Setter Property="Stroke" Value="#107C10"/>
-                                            <Setter Property="Fill" Value="#107C10"/>
+                                            <Setter Property="Stroke" Value="{DynamicResource SystemFillColorSuccessBrush}"/>
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsConnectionRequested}" Value="False">
-                                            <Setter Property="Stroke" Value="#6B6B6B"/>
+                                            <Setter Property="Stroke" Value="{DynamicResource SystemFillColorNeutralBrush}"/>
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -116,10 +122,22 @@
                             Style="{StaticResource BarButton}">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="extrasMenu" Placement="Bottom">
+                                <MenuItem x:Name="miStart" Header="Konfigurationen…" Click="MiStart_Click"/>
+                                <Separator/>
                                 <MenuItem Header="Datum anzeigen" IsCheckable="True"
                                           IsChecked="{Binding Data.ShowDate, Source={StaticResource Proxy}}"/>
+                                <!-- Filled when it opens; the entry in it makes WPF show it as a submenu -->
+                                <MenuItem x:Name="miColumns" Style="{StaticResource SubmenuHeader}" Header="Spalten" SubmenuOpened="MiColumns_SubmenuOpened">
+                                    <MenuItem/>
+                                </MenuItem>
+                                <MenuItem x:Name="miLook" Style="{StaticResource SubmenuHeader}" Header="Darstellung">
+                                    <MenuItem Header="Wie in Windows" IsCheckable="True" Tag="{x:Static services:Look.Windows}" Click="MiLook_Click"/>
+                                    <MenuItem Header="Hell" IsCheckable="True" Tag="{x:Static services:Look.Light}" Click="MiLook_Click"/>
+                                    <MenuItem Header="Dunkel" IsCheckable="True" Tag="{x:Static services:Look.Dark}" Click="MiLook_Click"/>
+                                </MenuItem>
                                 <Separator/>
                                 <MenuItem Header="Protokolle öffnen…" Click="MiOpenLogs_Click"/>
+                                <MenuItem x:Name="miBookmarks" Header="Lesezeichen…" Click="MiBookmarks_Click"/>
                                 <MenuItem Header="Kurven…"      Click="MiTrace_Click"/>
                                 <MenuItem x:Name="miLogFile" Header="Protokolldatei…" Click="MiLogFile_Click"
                                           AutomationProperties.HelpText="{Binding Data.LogFilePath, Source={StaticResource Proxy}}">
@@ -147,13 +165,10 @@
                        Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Assertive">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding InputError}" Value="">
                                 <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -163,47 +178,27 @@
             <!-- Search and type filters; the filters move to their own line in a narrow window -->
             <WrapPanel Margin="6,2,6,4">
                 <StackPanel Orientation="Horizontal" Margin="0,2,18,2">
-                    <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
-                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="260"
+                    <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" Style="{StaticResource BarLabel}"/>
+                    <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="200"
                              Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Content="in" Target="{Binding ElementName=cbSearchScope}" VerticalAlignment="Center"/>
-                    <ComboBox x:Name="cbSearchScope"
-                              SelectedIndex="{Binding SearchScope, Converter={StaticResource EnumToIntConverter}}"
-                              AutomationProperties.Name="Suchen in" Width="110" VerticalAlignment="Center">
-                        <ComboBoxItem Content="Alle"/>
-                        <ComboBoxItem Content="Hinzugefügt"/>
-                        <ComboBoxItem Content="Zeit"/>
-                        <ComboBoxItem Content="Text"/>
-                        <ComboBoxItem Content="Typ"/>
-                    </ComboBox>
+                    <Button x:Name="btPrevious" Tag="M 0 5 L 4 0 L 8 5 Z" Style="{StaticResource ShapeButton}" Click="BtPrevious_Click"
+                            ToolTip="Vorheriger Treffer (Umschalt+F3)" AutomationProperties.Name="Vorheriger Treffer"/>
+                    <Button x:Name="btNext" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ShapeButton}" Click="BtNext_Click"
+                            ToolTip="Nächster Treffer (F3)" AutomationProperties.Name="Nächster Treffer"/>
+                    <CheckBox x:Name="cbOnlyMatches" Content="Nur Treffer anzeigen" IsChecked="{Binding OnlyMatches}"
+                              Style="{StaticResource BarCheckBox}" Margin="10,0,0,0"
+                              ToolTip="Aus: Alle Einträge bleiben sichtbar, die Pfeile gehen von Treffer zu Treffer"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="5,2,0,2">
-                    <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource FilterCheckBox}"/>
-                    <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        Style="{StaticResource FilterCheckBox}"/>
-                    <CheckBox Content="Binär"     IsChecked="{Binding FilterBinary}"     Style="{StaticResource FilterCheckBox}"
+                    <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource BarCheckBox}"/>
+                    <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        Style="{StaticResource BarCheckBox}"/>
+                    <CheckBox Content="Binär"     IsChecked="{Binding FilterBinary}"     Style="{StaticResource BarCheckBox}"
                               ToolTip="Rohdaten der Telegramme"/>
-                    <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource FilterCheckBox}"/>
+                    <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      Style="{StaticResource BarCheckBox}"/>
+                    <CheckBox x:Name="cbOnlyBookmarks" Content="Nur Lesezeichen" IsChecked="{Binding OnlyBookmarks}" Style="{StaticResource BarCheckBox}"
+                              Margin="6,0,0,0" ToolTip="Nur Einträge mit einem Stern anzeigen"/>
                 </StackPanel>
             </WrapPanel>
-
-            <!-- What the filter hides; takes no space while everything is visible -->
-            <Border x:Name="filterBar" Padding="6,2">
-                <Border.Style>
-                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <DockPanel>
-                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
-                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen und die Suche leeren"/>
-                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
-                </DockPanel>
-            </Border>
         </StackPanel>
 
         <!-- ── Log list ─────────────────────────────────────────────────── -->
@@ -221,25 +216,29 @@
                   ScrollViewer.ScrollChanged="LvLog_ScrollChanged"
                   IsKeyboardFocusWithinChanged="LvLog_IsKeyboardFocusWithinChanged"
                   IsTextSearchEnabled="False"
+                  KeyboardNavigation.TabNavigation="Local"
+                  ItemsPanel="{StaticResource LogRows}"
+                  ContextMenuOpening="LvLog_ContextMenuOpening"
                   PreviewTextInput="LvLog_PreviewTextInput"
                   PreviewKeyDown="LvLog_PreviewKeyDown"
                   PreviewMouseDown="LvLog_PreviewMouseDown"
                   SelectionChanged="LvLog_SelectionChanged"
-                  SizeChanged="LvLog_SizeChanged"
-                  MouseDoubleClick="LvLog_MouseDoubleClick">
+                    MouseDoubleClick="LvLog_MouseDoubleClick">
 
             <ListView.View>
-                <GridView>
+                <GridView ColumnHeaderTemplate="{StaticResource FilterHeader}"
+                          ColumnHeaderContainerStyle="{StaticResource FilterHeaderContainer}">
                     <GridView.ColumnHeaderContextMenu>
                         <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened" Closed="ListMenu_Closed"/>
                     </GridView.ColumnHeaderContextMenu>
+                    <GridViewColumn Header="Lesezeichen" Width="30" CellTemplate="{StaticResource StarCell}"/>
                     <GridViewColumn Header="Hinzugefügt"
                                     DisplayMemberBinding="{Binding AddedFormatted}"
                                     Width="150"/>
                     <GridViewColumn Header="Zeit"
                                     DisplayMemberBinding="{Binding DeviceTimeFormatted}"
                                     Width="150"/>
-                    <!-- Takes the remaining width, see FitTextColumn -->
+                    <!-- Takes the remaining width, see LogListColumns -->
                     <GridViewColumn x:Name="colText" Header="Text"
                                     Width="280">
                         <GridViewColumn.CellTemplate>
@@ -268,6 +267,11 @@
             <!-- Context menu: bindings go via BindingProxy because ContextMenu is outside the visual tree -->
             <ListView.ContextMenu>
                 <ContextMenu Closed="ListMenu_Closed">
+                    <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
+                    <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
+                    <Separator/>
+                    <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
+                    <Separator/>
                     <MenuItem Header="Steuerung" Style="{StaticResource FilterMenuItem}"
                               IsChecked="{Binding Data.FilterController, Source={StaticResource Proxy}}"/>
                     <MenuItem Header="Programm"  Style="{StaticResource FilterMenuItem}"
@@ -278,7 +282,7 @@
                               IsChecked="{Binding Data.FilterError, Source={StaticResource Proxy}}"/>
                     <Separator/>
                     <!-- Filled when it opens; the entry in it makes WPF show it as a submenu -->
-                    <MenuItem x:Name="miListRows" Header="Zeilen in der Liste"
+                    <MenuItem x:Name="miListRows" Style="{StaticResource SubmenuHeader}" Header="Zeilen in der Liste"
                               SubmenuOpened="MiListRows_SubmenuOpened">
                         <MenuItem/>
                     </MenuItem>
@@ -290,18 +294,23 @@
             </ListView.ContextMenu>
         </ListView>
 
+        <views:BookmarkEditor x:Name="bookmarkEditor" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
+
+        <GridSplitter Grid.Row="2" Style="{StaticResource DataSplitter}" Visibility="{Binding Visibility, ElementName=dataPanel}"/>
+        <views:DataPanel x:Name="dataPanel" Grid.Row="3" CurveRequested="DataPanel_CurveRequested" Closed="DataPanel_Closed"/>
+
         <!-- Shows what was typed in the list to jump to an entry -->
-        <Border x:Name="jumpBar" Grid.Row="2" Visibility="Collapsed"
-                Background="{DynamicResource {x:Static SystemColors.InfoBrushKey}}"
-                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+        <Border x:Name="jumpBar" Grid.Row="4" Visibility="Collapsed"
+                Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                 BorderThickness="1" Padding="6,3">
             <TextBlock x:Name="tbJump"
-                       Foreground="{DynamicResource {x:Static SystemColors.InfoTextBrushKey}}"/>
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
         </Border>
 
         <TextBlock Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20"
                    TextWrapping="Wrap" IsHitTestVisible="False"
-                   Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                    Visibility="{Binding IsListEmpty, Converter={StaticResource BoolToVisConverter}}">
             <TextBlock.Style>
                 <Style TargetType="TextBlock">
@@ -326,15 +335,40 @@
                 </Style>
             </StackPanel.Style>
             <TextBlock x:Name="tbNoMatch" TextWrapping="Wrap" TextAlignment="Center"
-                       Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                        Text="{Binding NoMatchInfo, NotifyOnTargetUpdated=True}"
                        Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite"/>
             <Button Content="Zurücksetzen" Command="{Binding ResetFilterCommand}" Style="{StaticResource BarButton}"
                     HorizontalAlignment="Center" Margin="0,8,0,0"/>
         </StackPanel>
 
+        <!-- Below the list, so that the filter boxes in the headers don't move while the user types -->
+        <StackPanel Grid.Row="5">
+            <TextBlock x:Name="tbFilterError" Style="{StaticResource FilterError}" Text="{Binding Columns.ErrorText, NotifyOnTargetUpdated=True}"
+                       Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite"/>
+
+            <!-- What the filter hides; takes no space while everything is visible -->
+            <Border x:Name="filterBar" Padding="6,2">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InfoBar}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding FilterInfo}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <Button x:Name="btResetFilter" Content="_Zurücksetzen" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
+                            Command="{Binding ResetFilterCommand}" ToolTip="Alle Einträge zeigen, Suche und Filterfelder leeren"/>
+                    <TextBlock Text="{Binding FilterInfo}" ToolTip="{Binding FilterInfo}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+
         <!-- Whether the list follows the new entries; the button is there while it has stopped -->
-        <DockPanel Grid.Row="3" Margin="6,2,6,3">
+        <DockPanel Grid.Row="6" Margin="6,2,6,3">
             <Button x:Name="btNewest" Content="Zu den _neuesten" DockPanel.Dock="Right" Style="{StaticResource BarButton}"
                     Visibility="Hidden" Click="BtNewest_Click"/>
             <TextBlock x:Name="tbFollow" Text="Anzeige folgt den neuesten Einträgen." Margin="5,0,0,0"
@@ -343,7 +377,7 @@
         </DockPanel>
 
         <!-- ── Result of the last action ───────────────────────────────── -->
-        <TextBlock Grid.Row="4" Margin="11,0,11,4" TextWrapping="Wrap"
+        <TextBlock Grid.Row="7" Margin="11,0,11,4" TextWrapping="Wrap"
                    Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
                    Binding.TargetUpdated="LiveText_TargetUpdated" AutomationProperties.LiveSetting="Polite">
             <TextBlock.Style>

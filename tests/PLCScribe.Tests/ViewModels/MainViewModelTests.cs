@@ -236,8 +236,6 @@ public sealed class MainViewModelTests : IDisposable
 
             vm.SearchText = "fehler";
             await WaitForTexts(vm, "Fehler im Test");
-            vm.SearchScope = SearchScope.Added;
-            await WaitForTexts(vm);
         }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
     }
 
@@ -277,21 +275,64 @@ public sealed class MainViewModelTests : IDisposable
         }, "-IP", SimulatedPlc.Ip, "-Port", $"{plc.Port}", "-AutoConnect");
     }
 
-    [Theory]
-    [InlineData(SearchScope.Added, "in Hinzugefügt", "")]
-    [InlineData(SearchScope.Time, "in Zeit", "")]
-    [InlineData(SearchScope.Text, "in Text", "xyz")]
-    [InlineData(SearchScope.Type, "in Typ", "")]
-    public Task Filter_names_the_searched_column(SearchScope scope, string column, string highlight) => Test(async vm =>
+    [Fact]
+    public Task Column_filters_are_named_and_reset() => Test(async vm =>
     {
         vm.AddMessage("a", false);
-        vm.SearchScope = scope;
-        vm.SearchText  = "xyz";
+        vm.Columns["Text"].FilterText = " xyz ";
+        vm.SearchText = "x";
         await Wait.Until(() => vm.NoMatchInfo == "Keine Einträge für diese Filter. 1 Eintrag ist ausgeblendet.", "nothing found");
-        Assert.Equal($"0 von 1 Einträgen sichtbar: Suche „xyz“ {column}", vm.FilterInfo);
-        Assert.Equal(highlight, vm.HighlightText);
+        Assert.Equal("0 von 1 Einträgen sichtbar: Suche „x“; Text „xyz“", vm.FilterInfo);
+        Assert.Equal("x", vm.HighlightText);
+        vm.ClearSearch();
+        await Wait.Until(() => vm.HighlightText == "xyz", "mark");
+
+        vm.Columns["Zeit"].FilterText = "abc";
+        await Wait.Until(() => vm.Columns.ErrorText == "Zeit nicht erkannt. Beispiel: 10:20-10:25", "error");
+        Assert.True(vm.Columns["Zeit"].HasError);
+        Assert.Equal("0 von 1 Einträgen sichtbar: Text „xyz“", vm.FilterInfo);
+
+        vm.ResetFilterCommand.Execute(null);
+        await Wait.Until(() => vm.FilteredEntries.Count == 1, "all entries");
+        Assert.Equal(("", "", "", "", false),
+                     (vm.FilterInfo, vm.HighlightText, vm.Columns.ErrorText, vm.Columns["Text"].FilterText, vm.Columns["Zeit"].HasError));
+        vm.Columns["Text"].FilterText = "b";
+        vm.AddMessage("a2", false); // the filter counts at once for new entries
+        Assert.Single(vm.FilteredEntries);
+        await Wait.Until(() => vm.NoMatchInfo != "", "nothing found");
         vm.ClearList();
         Assert.Equal("", vm.NoMatchInfo); // the list is empty for another reason
+    });
+
+    [Fact]
+    public Task Search_can_leave_the_other_entries_visible() => Test(async vm =>
+    {
+        foreach (string text in new[] { "x1", "b", "x2", "c" }) vm.AddMessage(text, false);
+        vm.OnlyMatches = false;
+        vm.SearchText = "x";
+        await Wait.Until(() => vm.HighlightText == "x", "search");
+        Assert.Equal(4, vm.FilteredEntries.Count);
+        Assert.Equal("", vm.FilterInfo);
+        Assert.Equal(0, vm.FindMatch(-1, forward: true));
+        Assert.Equal(2, vm.FindMatch(-1, forward: false));
+        Assert.Equal(2, vm.FindMatch(0, forward: true));
+        Assert.Equal(0, vm.FindMatch(2, forward: true)); // continues at the other end
+        Assert.Equal(2, vm.FindMatch(0, forward: false));
+        vm.SearchText = "fehlt";
+        Assert.Equal(-1, vm.FindMatch(0, forward: true));
+
+        vm.SearchText = "x";
+        vm.OnlyMatches = true;
+        await Wait.Until(() => vm.FilteredEntries.Count == 2, "only matches");
+    });
+
+    [Fact]
+    public Task Names_of_decoded_fields_are_collected() => Test(vm =>
+    {
+        vm.AddEntry(LogEntry.Create(DateTime.Now, DateTime.Now, "a", "r_X: 1\r\n", 3, EntryType.Controller, false));
+        vm.AddMessage("Fehler", true, "Details: x");
+        Assert.Equal(["r_X"], vm.FieldNames);
+        return Task.CompletedTask;
     });
 
     [Fact]
@@ -299,7 +340,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         vm.AddMessage("a1", false);
         vm.AddMessage("b1", false);
-        vm.SearchScope = SearchScope.Text; // starts filtering in the background
+        vm.OnlyMatches = false; // starts filtering in the background
         vm.AddMessage("a2", false);
         await Wait.Until(() => vm.FilteredEntries.Count == 3, "all entries");
         await Task.Delay(100);

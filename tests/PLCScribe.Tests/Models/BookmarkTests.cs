@@ -34,6 +34,48 @@ public sealed class BookmarkTests
         Assert.Equal(new Bookmark(Time, DateTime.MinValue), Bookmark.Read("# Lesezeichen: 24.12.2026 10:00:00:005", "", out _));
 
     [Fact]
+    public void Set_finds_the_bookmark_of_an_entry()
+    {
+        var a = new Bookmark(Time, Time, "a", "A.txt");
+        var b = new Bookmark(Time, Time, "b", "B.txt");
+        var set = new BookmarkSet([a, b, new Bookmark(Time, DateTime.MinValue)]);
+        var entry = LogEntry.Create(Time.AddTicks(9), Time.AddTicks(8), "", "", 2, EntryType.Controller, false);
+        Assert.Equal(a, set.Find(entry));
+        Assert.Equal(b, set.Find(entry, "B.txt"));
+        Assert.Null(set.Find(entry, "C.txt"));
+        Assert.Equal("x", new BookmarkSet([a with { File = "", Comment = "x" }]).Find(entry, "A.txt")?.Comment); // from the running list
+        Assert.Contains("Comment = a", a.ToString());
+        Assert.Null(set.Find(Time, Time.AddSeconds(1)));
+        Assert.True(set.Contains(Time.AddTicks(1)));
+        Assert.False(set.Contains(Time.AddMilliseconds(1)));
+    }
+
+    [Fact]
+    public void List_tells_about_changes_and_saves_only_its_own()
+    {
+        var saved = new List<string>();
+        string error = "";
+        var list = new BookmarkList((b, isDeleted) => { saved.Add(b.ToLine(isDeleted)); return error; });
+        int changes = 0;
+        list.Changed += (_, _) => changes++;
+        var bookmark = new Bookmark(Time, Time, "a");
+
+        list.Load([bookmark]);
+        list.Apply(bookmark with { Comment = "b" }, isDeleted: false);
+        Assert.Equal("b", Assert.Single(list.All).Comment);
+        Assert.True(list.IsSet(bookmark.Place()));
+        list.Apply(bookmark, isDeleted: true);
+        Assert.Empty(list.All);
+        Assert.Empty(saved);
+        Assert.Equal((3, 3), (changes, list.Version));
+
+        error = "voll";
+        Assert.Equal("voll", list.Set(bookmark));
+        Assert.False(list.IsSet(bookmark));
+        Assert.Equal(3, changes);
+    }
+
+    [Fact]
     public void Entry_is_recognized_by_both_times()
     {
         var entry = LogEntry.Create(Time.AddTicks(9), Time.AddTicks(8), "", "", 2, EntryType.Controller, false);

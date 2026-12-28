@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -79,7 +80,7 @@ public sealed class RangeBar : FrameworkElement
 
         void DrawArrow(double x, int direction)
         {
-            dc.DrawRectangle(SystemColors.ControlBrush, new Pen(SystemColors.ControlDarkBrush, 1),
+            dc.DrawRectangle(Look("ControlFillColorDefaultBrush"), new Pen(Look("ControlStrokeColorDefaultBrush"), 1),
                              new Rect(x + 0.5, 0.5, Arrow - 1, Thickness - 1));
             var triangle = new StreamGeometry();
             using (var context = triangle.Open())
@@ -87,8 +88,10 @@ public sealed class RangeBar : FrameworkElement
                 context.BeginFigure(new Point(x + Arrow / 2 + 3 * direction, middle), true, true);
                 context.PolyLineTo([new Point(x + Arrow / 2 - 2 * direction, middle - 4), new Point(x + Arrow / 2 - 2 * direction, middle + 4)], false, false);
             }
-            dc.DrawGeometry(SystemColors.ControlTextBrush, null, triangle);
+            dc.DrawGeometry(TextElement.GetForeground(this), null, triangle); // it draws again if this colour changes
         }
+
+        Brush Look(string name) => (Brush)FindResource(name);
     }
 
     // ── Mouse ─────────────────────────────────────────────────────────────────

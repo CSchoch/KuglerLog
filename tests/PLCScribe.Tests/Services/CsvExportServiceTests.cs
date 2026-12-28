@@ -366,6 +366,13 @@ public sealed class CsvExportServiceTests : IDisposable
         Assert.Equal(["gleich nach Mitternacht", "alt"], Comments(older));
         Assert.Equal(["neu", "davor"], Comments(_log));
 
+        Assert.Equal([older, _log], _csv.GetFiles());
+        Assert.Equal(older, _csv.FindFile(Time.AddHours(1)));
+        Assert.Equal(_log, _csv.FindFile(Time.AddDays(2)));
+        Assert.Null(_csv.FindFile(Time.AddDays(-9))); // deleted long ago
+        using (File.Open(_log, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.Null(_csv.FindFile(Time.AddDays(2)));
+        Assert.Empty(new CsvExportService().GetFiles());
+
         static string[] Comments(string path) =>
             File.ReadLines(path).Where(l => l.StartsWith("# Lesezeichen")).Select(l => l.Split(';')[2]).ToArray();
     }
