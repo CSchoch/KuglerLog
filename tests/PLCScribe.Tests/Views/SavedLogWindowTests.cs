@@ -113,7 +113,7 @@ public sealed class SavedLogWindowTests : IDisposable
         await Ui.Idle();
         Ui.Find<TextBlock>(window.lvLog, b => b.Text == "14");
         Ui.DoubleClick(box);
-        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+        Assert.False(window.dataPanel.IsVisible);
         Assert.True(Ui.Press(box, Key.Down));
         Assert.Equal(0, window.lvLog.SelectedIndex);
 
@@ -202,33 +202,34 @@ public sealed class SavedLogWindowTests : IDisposable
     });
 
     [Fact]
-    public Task Data_window_follows_the_selection() => Test([Write("Log.txt", 20)], async (window, _) =>
+    public Task Data_below_the_list_follow_the_selection() => Test([Write("Log.txt", 20)], async (window, _) =>
     {
         Ui.DoubleClick(window.lvLog); // nothing selected
         window.lvLog.SelectedIndex = 1; // no data
         Assert.False(Ui.Press(window.lvLog, Key.A));
         Assert.True(Ui.Press(window.lvLog, Key.Enter));
-        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+        Assert.False(window.dataPanel.IsVisible);
 
         Ui.Click(Ui.Find<Button>(window.lvLog, b => b is not BookmarkStar && b.DataContext is SavedLogRow { Row: 2 }));
         Assert.Equal(2, window.lvLog.SelectedIndex);
-        var data = Window<DataDisplayWindow>();
-        Assert.Equal("r_X: 2\r\n", data.tbData.Text);
-        window.lvLog.SelectedIndex = 4;
-        Assert.Equal("r_X: 4\r\n", data.tbData.Text);
-        Ui.DoubleClick(window.lvLog);
         await Ui.Idle();
-        data.Close();
+        var data = window.dataPanel.tbData;
+        Assert.True(data.IsVisible);
+        Assert.Equal("r_X: 2\r\n", data.Text);
+        window.lvLog.SelectedIndex = 4;
+        Assert.Equal("r_X: 4\r\n", data.Text);
         Ui.DoubleClick(window.lvLog);
-        Assert.NotSame(data, Window<DataDisplayWindow>());
+        Ui.Click(window.dataPanel.btClose);
+        Assert.False(window.dataPanel.IsVisible);
+        Assert.Same(window.lvLog.ItemContainerGenerator.ContainerFromIndex(4), Keyboard.FocusedElement);
     });
 
     [Fact]
-    public Task Value_in_the_data_window_can_be_shown_as_a_curve() => Test([Write("Log.txt", 20)], async (window, vm) =>
+    public Task Value_in_the_data_can_be_shown_as_a_curve() => Test([Write("Log.txt", 20)], async (window, vm) =>
     {
         window.lvLog.SelectedIndex = 2;
         Ui.DoubleClick(window.lvLog);
-        var data = Window<DataDisplayWindow>();
+        var data = window.dataPanel.tbData;
         await Ui.Idle();
         Assert.Null(data.NameAt(-1));
         Ui.Click(data.miCurve); // no line was clicked

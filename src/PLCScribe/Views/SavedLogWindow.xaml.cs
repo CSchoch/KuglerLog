@@ -11,7 +11,6 @@ namespace PLCScribe.Views;
 public partial class SavedLogWindow : Window
 {
     private readonly SavedLogViewModel _vm = new();
-    private DataDisplayWindow? _dataWindow;
     private TraceWindow? _traceWindow;
 
     /// <summary>Done when the files are open.</summary>
@@ -143,7 +142,7 @@ public partial class SavedLogWindow : Window
         lvLog.ScrollIntoView(lvLog.SelectedItem);
     }
 
-    // ── Data window ───────────────────────────────────────────────────────────
+    // ── Data below the list ─────────────────────────────────────────────────────
 
     private void LvLog_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -166,20 +165,19 @@ public partial class SavedLogWindow : Window
     private void ShowData()
     {
         if (lvLog.SelectedItem is not SavedLogRow { HasData: true } row) return;
-        if (_dataWindow is null)
-        {
-            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel()) { Owner = this, ShowActivated = false };
-            _dataWindow.Closed += (_, _) => _dataWindow = null;
-            _dataWindow.CurveRequested += (_, name) => ShowTrace(name);
-            _dataWindow.Show();
-        }
-        _dataWindow.ShowEntry(row.Entry);
+        dataPanel.Open(row.Entry);
+        lvLog.UpdateLayout(); // the panel takes its space from the list
+        lvLog.ScrollIntoView(row);
     }
+
+    private void DataPanel_CurveRequested(object? sender, string name) => ShowTrace(name);
+
+    private void DataPanel_Closed(object? sender, EventArgs e) => FocusEntries();
 
     private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (lvLog.SelectedItem is not SavedLogRow row) return;
-        _dataWindow?.ShowEntry(row.Entry);
+        dataPanel.Follow(row.Entry);
         _traceWindow?.ShowRow(row.Row);
     }
 

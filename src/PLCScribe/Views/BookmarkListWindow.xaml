@@ -6,7 +6,7 @@
         Width="680" Height="360" MinWidth="420" MinHeight="220"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <DockPanel>
-        <DockPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+        <DockPanel DockPanel.Dock="Top" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,4,6,4">
                 <Button x:Name="btGoTo" Content="_Anzeigen" Style="{StaticResource BarButton}" Click="BtGoTo_Click" IsEnabled="{Binding HasSelection}"
                         ToolTip="Zum Eintrag springen (Klick oder Eingabetaste)"/>
@@ -15,7 +15,7 @@
                 <Button x:Name="btDelete" Content="_Löschen" Style="{StaticResource BarButton}" Click="BtDelete_Click" IsEnabled="{Binding HasSelection}"
                         ToolTip="Lesezeichen löschen, der Eintrag bleibt (Entf)"/>
             </StackPanel>
-            <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" Style="{StaticResource BarLabel}" Margin="6,0,0,0"/>
             <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
         </DockPanel>
 
@@ -23,13 +23,10 @@
             <TextBlock x:Name="tbError" Text="{Binding ErrorText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ErrorText}" Value="">
                                 <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -40,15 +37,9 @@
 
         <local:BookmarkEditor x:Name="bookmarkEditor" DockPanel.Dock="Top" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
 
-        <ListView x:Name="lvBookmarks" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" SelectionMode="Single"
+        <ListView x:Name="lvBookmarks" ItemContainerStyle="{StaticResource TableRow}" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" SelectionMode="Single"
                   AutomationProperties.Name="Lesezeichen" IsTextSearchEnabled="False"
                   PreviewMouseLeftButtonUp="LvBookmarks_PreviewMouseLeftButtonUp">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <!-- The theme has a fixed dark blue, which is unreadable on a black background -->
-                    <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
-                </Style>
-            </ListView.ItemContainerStyle>
             <ListView.View>
                 <GridView>
                     <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding Added}" Width="160"/>

@@ -143,8 +143,8 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
 
     [ObservableProperty] private string _decoderPath = "";
 
-    /// <summary>Text of the decoder editor while it is closed; null until it was opened once.</summary>
-    public string? DecoderEditorText { get; set; }
+    /// <summary>Script of the decoder editor while it is closed; null until it was opened once.</summary>
+    public DecoderDraft? DecoderDraft { get; set; }
 
     // ── Scheduled operations ──────────────────────────────────────────────────
 
@@ -503,13 +503,28 @@ public partial class MainViewModel : ObservableObject, IBookmarkSource, IDisposa
     {
         ListRows = Math.Clamp(rows, AppSettings.MinListRows, AppSettings.MaxListRows);
         _settings.ListRows = ListRows;
-        string error = _settings.Save();
-        if (error != "") AddMessage($"Einstellung konnte nicht gespeichert werden: {error}", isError: true);
+        SaveSettings();
 
         if (_allEntries.Count <= ListRows) return;
         lock (_allEntriesLock)
             RemoveOldest(ListRows);
         _ = ApplyFilterAsync();
+    }
+
+    /// <summary>Colours of the windows.</summary>
+    public Look Look => _settings.Look;
+
+    /// <summary>Remembers the colours of the windows for the next start.</summary>
+    public void SetLook(Look look)
+    {
+        _settings.Look = look;
+        SaveSettings();
+    }
+
+    private void SaveSettings()
+    {
+        string error = _settings.Save();
+        if (error != "") AddMessage($"Einstellung konnte nicht gespeichert werden: {error}", isError: true);
     }
 
     /// <summary>Adds an entry when saving starts to fail and when it works again.</summary>

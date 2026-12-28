@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
+using PLCScribe.Services;
 using PLCScribe.ViewModels;
 using PLCScribe.Views;
 
@@ -19,6 +20,7 @@ public partial class App : Application
         var vm   = new MainViewModel();
         vm.ApplyArgs(args);
 
+        SetLook(vm.Look);
         var win = new MainWindow(vm);
         if (!string.IsNullOrEmpty(args.WindowTitle))
             win.Title = $"PLCScribe – {args.WindowTitle}";
@@ -32,6 +34,17 @@ public partial class App : Application
             error.Handled = true;
         };
     }
+
+    /// <summary>Changes the colours of all windows, also of those that are open.</summary>
+    public static void SetLook(Look look) =>
+#pragma warning disable WPF0001 // still marked as experimental in .NET 10
+        Current.ThemeMode = look switch
+        {
+            Look.Light => ThemeMode.Light,
+            Look.Dark  => ThemeMode.Dark,
+            _          => ThemeMode.System
+        };
+#pragma warning restore WPF0001
 }
 
 // ── Inline value converters ───────────────────────────────────────────────────

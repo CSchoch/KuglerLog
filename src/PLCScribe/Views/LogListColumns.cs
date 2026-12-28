@@ -91,13 +91,13 @@ internal sealed class LogListColumns
             menu.Items.Add(Item(Of(column).Name, Visible.Contains(column), () => Toggle(column)));
 
         menu.Items.Add(new Separator());
-        var fields = new MenuItem { Header = "Werte aus den Daten" };
+        var fields = new MenuItem { Header = "Werte aus den Daten", Style = (Style)menu.FindResource("SubmenuHeader") };
         AddHint(fields, "Wird gesucht…");
         menu.Items.Add(fields);
         _ = FillFieldsAsync(fields);
 
         menu.Items.Add(new Separator());
-        var boxes = new MenuItem { Header = "Filterfelder anzeigen", IsChecked = _filters.AreVisible };
+        var boxes = new MenuItem { Header = "Filterfelder anzeigen", IsCheckable = true, IsChecked = _filters.AreVisible };
         boxes.Click += (_, _) => _filters.AreVisible = !_filters.AreVisible;
         menu.Items.Add(boxes);
     }
@@ -127,6 +127,7 @@ internal sealed class LogListColumns
         var item = new MenuItem
         {
             Header    = name.Replace("_", "__"), // a single one would mark a shortcut
+            IsCheckable = true,
             IsChecked = isVisible,
             IsEnabled = !isVisible || Visible.Count > 1 // one column has to stay
         };

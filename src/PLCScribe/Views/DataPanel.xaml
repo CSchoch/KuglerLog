@@ -1,0 +1,16 @@
+<UserControl x:Class="PLCScribe.Views.DataPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:PLCScribe.Views"
+             Visibility="Collapsed">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="6,0,6,2">
+            <Button x:Name="btClose" DockPanel.Dock="Right" Tag="M 0 1 L 1 0 L 4 3 L 7 0 L 8 1 L 5 4 L 8 7 L 7 8 L 4 5 L 1 8 L 0 7 L 3 4 Z" Style="{StaticResource ShapeButton}" Click="BtClose_Click"
+                    ToolTip="Schließen (Esc)" AutomationProperties.Name="Daten schließen"/>
+            <Button x:Name="btWindow" Content="Eigenes _Fenster" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Click="BtWindow_Click"
+                    ToolTip="Die Daten in einem eigenen Fenster zeigen, zum Beispiel auf einem zweiten Bildschirm"/>
+            <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" Margin="5,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <views:DataText x:Name="tbData" Text="{Binding Content, Mode=OneWay}"/>
+    </DockPanel>
+</UserControl>

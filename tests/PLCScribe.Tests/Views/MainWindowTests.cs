@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using PLCScribe.Models;
 using PLCScribe.Services;
 using PLCScribe.Tests.Support;
@@ -433,7 +434,7 @@ public sealed class MainWindowTests : IDisposable
         Assert.True(Ui.Press(box, Key.Up)); // selects no entry
         Assert.Equal(-1, window.lvLog.SelectedIndex);
         Ui.DoubleClick(box);
-        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+        Assert.False(window.dataPanel.IsVisible);
 
         Assert.True(Ui.Press(box, Key.Down));
         Assert.Equal(10, window.lvLog.SelectedIndex);
@@ -825,10 +826,7 @@ public sealed class MainWindowTests : IDisposable
         Assert.Equal(100, window.colText.Width);
     });
 
-    // ── Data window ───────────────────────────────────────────────────────────
-
-    private static DataDisplayWindow? DataWindowOf(MainWindow window) =>
-        window.OwnedWindows.OfType<DataDisplayWindow>().SingleOrDefault();
+    // ── Data below the list ───────────────────────────────────────────────────
 
     [Fact]
     public Task Link_and_enter_open_the_data_and_leave_the_focus_in_the_list() => Test(async (window, vm) =>
@@ -842,27 +840,36 @@ public sealed class MainWindowTests : IDisposable
         Assert.False(Link(0).IsVisible);
         Assert.True(Link(1).IsVisible);
 
+        double height = window.lvLog.ActualHeight;
         Ui.Click(Link(1));
         await Ui.Idle();
-        Assert.Equal("Daten a", Ui.Find<TextBox>(DataWindowOf(window)!).Text);
+        Assert.Equal("Daten a", window.dataPanel.tbData.Text);
         Assert.Equal(1, window.lvLog.SelectedIndex);
-        Assert.True(window.IsActive);
         Assert.Same(Row(1), Keyboard.FocusedElement);
+        Assert.True(window.lvLog.ActualHeight < height);
 
         window.lvLog.SelectedIndex = 0;
+        Assert.Equal("Keine Daten", window.dataPanel.tbData.Text);
+
+        // Escape gives the space and the focus back to the list
+        window.dataPanel.tbData.Focus();
+        var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent };
+        window.dataPanel.tbData.RaiseEvent(escape);
         await Ui.Idle();
-        Assert.Equal("Keine Daten", Ui.Find<TextBox>(DataWindowOf(window)!).Text);
-        DataWindowOf(window)!.Close();
+        Assert.True(escape.Handled);
+        Assert.False(window.dataPanel.IsVisible);
+        Assert.Equal(height, window.lvLog.ActualHeight, 1.0);
+        Assert.Same(Row(0), Keyboard.FocusedElement);
 
         window.lvLog.SelectedIndex = 1;
+        Assert.False(window.dataPanel.IsVisible);
         Assert.True(Ui.Press(window.lvLog, Key.Enter));
-        Assert.NotNull(DataWindowOf(window));
+        Assert.True(window.dataPanel.IsVisible);
     });
 
     [Fact]
-    public Task Double_click_opens_the_data_window_which_follows_the_selection() => Test(async (window, vm) =>
+    public Task Data_can_move_to_a_window_which_follows_the_selection() => Test(async (window, vm) =>
     {
-        DataDisplayWindow? DataWindow() => DataWindowOf(window);
         vm.AddMessage("leer", false);
         vm.AddMessage("a", false, "Daten a");
         vm.AddMessage("b", false, "Daten b");
@@ -871,20 +878,26 @@ public sealed class MainWindowTests : IDisposable
         Ui.DoubleClick(window.lvLog); // nothing selected
         window.lvLog.SelectedIndex = 0;
         Ui.DoubleClick(window.lvLog); // no data
-        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+        Assert.False(window.dataPanel.IsVisible);
 
         window.lvLog.SelectedIndex = 1;
         Ui.DoubleClick(window.lvLog);
         await Ui.Idle();
-        Assert.Equal("Daten a", Ui.Find<TextBox>(DataWindow()!).Text);
-        window.lvLog.SelectedIndex = 2;
+        Ui.Click(window.dataPanel.btWindow);
+        var data = window.OwnedWindows.OfType<DataDisplayWindow>().Single();
         await Ui.Idle();
-        Assert.Equal("Daten b", Ui.Find<TextBox>(DataWindow()!).Text);
-        Assert.EndsWith("  b", DataWindow()!.Title);
+        Assert.False(window.dataPanel.IsVisible);
+        Assert.True(window.IsActive);
+        Assert.Equal("Daten a", data.tbData.Text);
+        window.lvLog.SelectedIndex = 2;
+        Assert.Equal("Daten b", data.tbData.Text);
+        Assert.EndsWith("  b", data.Title);
+        Ui.DoubleClick(window.lvLog); // is shown already
+        Assert.False(window.dataPanel.IsVisible);
 
-        DataWindow()!.Close();
-        window.lvLog.SelectedIndex = 1;
-        Assert.Empty(Ui.App.Windows.OfType<DataDisplayWindow>());
+        data.Close();
+        Ui.DoubleClick(window.lvLog);
+        Assert.True(window.dataPanel.IsVisible);
     });
 
     // ── Menus and buttons ─────────────────────────────────────────────────────
@@ -955,8 +968,8 @@ public sealed class MainWindowTests : IDisposable
         vm.AddMessage("schlecht", isError: true);
         await Ui.Idle();
         ListViewItem Row(int index) => (ListViewItem)window.lvLog.ItemContainerGenerator.ContainerFromIndex(index);
-        Assert.NotEqual(window.FindResource("ErrorBrush"), Row(0).BorderBrush);
-        Assert.Equal(window.FindResource("ErrorBrush"), Row(1).BorderBrush);
+        Assert.NotEqual(window.FindResource("SystemFillColorCriticalBrush"), Row(0).BorderBrush);
+        Assert.Equal(window.FindResource("SystemFillColorCriticalBrush"), Row(1).BorderBrush);
     });
 
     [Fact]
@@ -968,6 +981,28 @@ public sealed class MainWindowTests : IDisposable
         Ui.Item(window.extrasMenu.Items, "Datum anzeigen").IsChecked = true;
         Assert.True(vm.ShowDate);
         window.extrasMenu.IsOpen = false;
+    });
+
+    [Fact]
+    public Task Colours_can_be_changed_while_the_program_runs() => Test(async (window, vm) =>
+    {
+        vm.AddMessage("a", false);
+        window.lvLog.SelectedIndex = 0;
+        Color Text() => ((SolidColorBrush)window.FindResource("TextFillColorPrimaryBrush")).Color;
+        async Task Choose(string name)
+        {
+            Ui.Click(Ui.Item(window.miLook.Items, name));
+            Ui.Click(window.btExtras);
+            await Ui.Idle();
+            Assert.Equal(name, window.miLook.Items.Cast<MenuItem>().Single(i => i.IsChecked).Header);
+            window.extrasMenu.IsOpen = false;
+        }
+        await Choose("Dunkel");
+        Assert.Equal(Colors.White, Text());
+        using (var next = new MainViewModel()) Assert.Equal(Look.Dark, next.Look);
+        await Choose("Hell");
+        Assert.NotEqual(Colors.White, Text());
+        await Choose("Wie in Windows");
     });
 
     [Fact]
@@ -1049,17 +1084,27 @@ public sealed class MainWindowTests : IDisposable
     });
 
     [Fact]
-    public Task Decoder_editor_opens_from_the_menu() => Test((window, _) =>
+    public Task Decoder_editor_stays_open_beside_the_list() => Test(async (window, vm) =>
     {
-        // The editor blocks until it is closed
-        var editor = Ui.App.Dispatcher.InvokeAsync(async () =>
-        {
-            await Wait.Until(() => window.OwnedWindows.OfType<DecoderEditorWindow>().Any(w => w.IsLoaded), "editor");
-            window.OwnedWindows[0].Close();
-        });
-        Ui.Click(Ui.Item(window.lvLog.ContextMenu!.Items, "Decoder…"));
-        Assert.Empty(window.OwnedWindows);
-        return editor.Task.Unwrap();
+        var item = Ui.Item(window.lvLog.ContextMenu!.Items, "Decoder…");
+        DecoderEditorWindow Editor() => Ui.App.Windows.OfType<DecoderEditorWindow>().Single();
+        Ui.Click(item);
+        var editor = Editor();
+        Ui.Click(item); // is open already
+        Assert.Same(editor, Editor());
+        vm.AddMessage("a", false);
+        Assert.Single(vm.FilteredEntries);
+
+        // Changes are not lost with the main window
+        editor.codeEditor.Text = "neu";
+        editor.Close();
+        string text = await SystemDialog.AnswerMessage(window.Close, SystemDialog.No);
+        Assert.StartsWith("Die Änderungen im Decoder sind nicht gespeichert", text);
+        Assert.True(window.IsVisible);
+        Assert.Equal("neu", Editor().codeEditor.Text);
+        await SystemDialog.AnswerMessage(window.Close, SystemDialog.Yes);
+        Assert.False(window.IsVisible);
+        Assert.Empty(Ui.App.Windows.OfType<DecoderEditorWindow>());
     });
 
     // ── Curves and saved logs ─────────────────────────────────────────────────
@@ -1109,12 +1154,19 @@ public sealed class MainWindowTests : IDisposable
 
         window.lvLog.SelectedIndex = 2;
         Ui.DoubleClick(window.lvLog);
-        var data = window.OwnedWindows.OfType<DataDisplayWindow>().Single();
-        data.OpenMenu(1);
+        await Ui.Idle();
+        window.dataPanel.tbData.OpenMenu(1);
+        Ui.Click(window.dataPanel.tbData.miCurve);
+        Assert.Single(trace.lbValues.Items);
+        Ui.Click(window.dataPanel.btWindow);
+        await Ui.Idle();
+        var data = window.OwnedWindows.OfType<DataDisplayWindow>().Single().tbData;
+        data.Focus();
+        data.CaretIndex = 1;
+        Ui.AnnounceMenu(data, byMouse: false);
         Ui.Click(data.miCurve);
         Assert.Single(trace.lbValues.Items);
         trace.Close();
-        data.Close();
     });
 
     [Fact]

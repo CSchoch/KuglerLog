@@ -56,9 +56,14 @@ public partial class MainWindow : Window
         _ = _vm.FindUsbDriveAsync();
     }
 
-    /// <summary>Warns before entries are lost that could not be written to the log file.</summary>
+    /// <summary>Warns before changes in the decoder are lost, or entries that could not be written to the log file.</summary>
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!MayLoseDecoder())
+        {
+            e.Cancel = true;
+            return;
+        }
         int unsaved = _vm.RetrySave();
         if (unsaved == 0) return;
 
@@ -71,6 +76,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _decoderEditor?.Close();
         _vm.Dispose();
     }
 
@@ -470,9 +476,7 @@ public partial class MainWindow : Window
         }
     }
 
-    // ── Data window: double-click, Enter or the link in the "Daten" column ───
-
-    private DataDisplayWindow? _dataWindow; // stays open next to the main window
+    // ── Data below the list: double-click, Enter or the link in the "Daten" column ───
 
     private void LvLog_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
@@ -489,27 +493,21 @@ public partial class MainWindow : Window
 
     private void ShowData(LogEntry entry)
     {
-        if (_dataWindow is null)
-        {
-            if (!entry.HasData) return;
-            _dataWindow = new DataDisplayWindow(new DataDisplayViewModel())
-            {
-                Owner         = this,
-                ShowActivated = false // the arrow keys stay in the list and show the next entries
-            };
-            _dataWindow.Closed += (_, _) => _dataWindow = null;
-            _dataWindow.CurveRequested += (_, name) => ShowTrace(name);
-            _dataWindow.Show();
-        }
-        _dataWindow.ShowEntry(entry);
+        dataPanel.Open(entry);
+        lvLog.UpdateLayout(); // the panel takes its space from the list
+        lvLog.ScrollIntoView(entry);
     }
 
-    /// <summary>While the data window is open, it follows the selection.</summary>
+    private void DataPanel_CurveRequested(object? sender, string name) => ShowTrace(name);
+
+    private void DataPanel_Closed(object? sender, EventArgs e) => FocusEntries();
+
+    /// <summary>While the data are shown, they follow the selection.</summary>
     private void LvLog_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.AddedItems.Count == 0 || e.AddedItems[^1] is not LogEntry entry) return;
         Stop();
-        _dataWindow?.ShowEntry(entry);
+        dataPanel.Follow(entry);
         if (_traceWindow is not null && _traceEntries.IndexOf(entry) is var row and >= 0) _traceWindow.ShowRow(row);
     }
 
@@ -625,8 +623,18 @@ public partial class MainWindow : Window
 
     private void BtExtras_Click(object sender, RoutedEventArgs e)
     {
+        foreach (MenuItem item in miLook.Items) item.IsChecked = (Services.Look)item.Tag == _vm.Look;
         extrasMenu.PlacementTarget = btExtras;
         extrasMenu.IsOpen = true;
+    }
+
+    private void MiLook_Click(object sender, RoutedEventArgs e)
+    {
+        var look = (Services.Look)((MenuItem)sender).Tag;
+        App.SetLook(look);
+        _vm.SetLook(look);
+        // The list gets a new scroll bar and would start at the oldest entry
+        if (lvLog.SelectedItem is { } selected) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => lvLog.ScrollIntoView(selected));
     }
 
     // ── Context menu handlers ─────────────────────────────────────────────────
@@ -639,16 +647,38 @@ public partial class MainWindow : Window
         // The current number may be another one, given by -RowCount
         foreach (int rows in ListRowChoices.Append(_vm.ListRows).Distinct().Order())
         {
-            var item = new MenuItem { Header = rows.ToString("N0", German), IsChecked = rows == _vm.ListRows };
+            var item = new MenuItem { Header = rows.ToString("N0", German), IsCheckable = true, IsChecked = rows == _vm.ListRows };
             item.Click += (_, _) => _vm.SetListRows(rows);
             miListRows.Items.Add(item);
         }
     }
 
-    private void MiDecoder_Click(object sender, RoutedEventArgs e)
+    private DecoderEditorWindow? _decoderEditor;
+
+    private void MiDecoder_Click(object sender, RoutedEventArgs e) => ShowDecoderEditor();
+
+    private void ShowDecoderEditor()
     {
-        var dlg = new DecoderEditorWindow(_vm) { Owner = this };
-        dlg.ShowDialog();
+        if (_decoderEditor is null)
+        {
+            // Without an owner, so that it can lie behind the main window
+            _decoderEditor = new DecoderEditorWindow(_vm);
+            _decoderEditor.Closed += (_, _) => _decoderEditor = null;
+            _decoderEditor.Show();
+        }
+        _decoderEditor.Activate();
+    }
+
+    /// <summary>Asks if the decoder has changes that are not saved. Shows them if the user wants to keep them.</summary>
+    private bool MayLoseDecoder()
+    {
+        if ((_decoderEditor?.Draft ?? _vm.DecoderDraft) is not { IsChanged: true }) return true;
+        var answer = MessageBox.Show(this,
+            "Die Änderungen im Decoder sind nicht gespeichert und gehen beim Schließen verloren. Trotzdem schließen?",
+            "PLCScribe", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer == MessageBoxResult.Yes) return true;
+        ShowDecoderEditor();
+        return false;
     }
 
     private void MiImport_Click(object sender, RoutedEventArgs e)

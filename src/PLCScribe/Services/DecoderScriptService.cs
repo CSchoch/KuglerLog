@@ -122,10 +122,11 @@ public sealed class DecoderScriptService
 
     public async Task<string> ExecuteAsync(int dataType, byte[] data)
     {
-        if (_run is null) return "";
+        var run = _run; // the editor may compile another script meanwhile
+        if (run is null) return "";
         try
         {
-            return await _run(dataType, data);
+            return await run(dataType, data);
         }
         catch (Exception ex)
         {

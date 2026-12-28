@@ -27,8 +27,9 @@ public sealed class AppSettingsTests : IDisposable
     [Fact]
     public void Settings_are_still_there_at_the_next_start()
     {
-        Assert.Equal("", new AppSettings { ListRows = 5000 }.Save());
+        Assert.Equal("", new AppSettings { ListRows = 5000, Look = Look.Dark }.Save());
         Assert.Equal(5000, AppSettings.Load().ListRows);
+        Assert.Equal(Look.Dark, AppSettings.Load().Look);
     }
 
     [Fact]
@@ -41,8 +42,9 @@ public sealed class AppSettingsTests : IDisposable
         AppSettings.OldFilePath = _folder.File("old.json", """{ "ListRows": 7000 }""");
         Assert.Equal(7000, AppSettings.Load().ListRows);
 
-        Assert.Equal("", new AppSettings { ListRows = 5000 }.Save());
+        Assert.Equal("", new AppSettings { ListRows = 5000, Look = Look.Dark }.Save());
         Assert.Equal(5000, AppSettings.Load().ListRows);
+        Assert.Equal(Look.Dark, AppSettings.Load().Look);
         Assert.Contains("7000", File.ReadAllText(AppSettings.OldFilePath)); // KuglerLog can still be used
     }
 

@@ -1,8 +1,19 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PLCScribe.Helpers;
 
 namespace PLCScribe.Services;
+
+/// <summary>Colours of the windows.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<Look>))]
+public enum Look
+{
+    /// <summary>Follows the colour that is set for apps in Windows.</summary>
+    Windows,
+    Light,
+    Dark
+}
 
 /// <summary>Settings that are kept for the Windows user after the program is closed.</summary>
 public sealed class AppSettings
@@ -13,6 +24,8 @@ public sealed class AppSettings
 
     /// <summary>Number of rows that the list keeps; older entries are only in the log file.</summary>
     public int ListRows { get; set; } = DefaultListRows;
+
+    public Look Look { get; set; }
 
     internal static string FilePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PLCScribe", "settings.json");

@@ -7,27 +7,27 @@
         Width="1000" Height="600" MinWidth="560" MinHeight="320"
         WindowStartupLocation="CenterScreen">
     <DockPanel>
-        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+        <WrapPanel DockPanel.Dock="Top" Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
             <StackPanel Orientation="Horizontal" Margin="6">
-                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" VerticalAlignment="Center"/>
+                <Label Content="_Suchen:" Target="{Binding ElementName=tbSearch}" Style="{StaticResource BarLabel}"/>
                 <TextBox x:Name="tbSearch" Style="{StaticResource InputBox}" Width="200"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                <Button x:Name="btPrevious" Tag="M 0 5 L 4 0 L 8 5 Z" Style="{StaticResource ArrowButton}" Click="BtPrevious_Click"
+                <Button x:Name="btPrevious" Tag="M 0 5 L 4 0 L 8 5 Z" Style="{StaticResource ShapeButton}" Click="BtPrevious_Click"
                         ToolTip="Vorheriger Treffer (Umschalt+F3)" AutomationProperties.Name="Vorheriger Treffer"/>
-                <Button x:Name="btNext" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ArrowButton}" Click="BtNext_Click"
+                <Button x:Name="btNext" Tag="M 0 0 L 4 5 L 8 0 Z" Style="{StaticResource ShapeButton}" Click="BtNext_Click"
                         ToolTip="Nächster Treffer (F3)" AutomationProperties.Name="Nächster Treffer"/>
                 <CheckBox x:Name="cbOnlyMatches" Content="Nur Treffer anzeigen" IsChecked="{Binding OnlyMatches}"
-                          Margin="10,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                          Style="{StaticResource BarCheckBox}" Margin="10,0,0,0"
                           ToolTip="Aus: Alle Einträge bleiben sichtbar, die Pfeile gehen von Treffer zu Treffer"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="6">
-                <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
-                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"
+                <CheckBox Content="Steuerung" IsChecked="{Binding FilterController}" Style="{StaticResource BarCheckBox}"/>
+                <CheckBox x:Name="cbBinary" Content="Binär" IsChecked="{Binding FilterBinary}" Style="{StaticResource BarCheckBox}"
                           Visibility="{Binding HasBinary, Converter={StaticResource BoolToVisConverter}}"
                           ToolTip="Auch die Abtastwerte der Kurven als Einträge zeigen"/>
-                <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}"        VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
-                <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}"      VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,12,0"/>
-                <CheckBox x:Name="cbOnlyBookmarks" Content="Nur Lesezeichen" IsChecked="{Binding OnlyBookmarks}" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                <CheckBox Content="Programm"  IsChecked="{Binding FilterApp}" Style="{StaticResource BarCheckBox}"/>
+                <CheckBox Content="Fehler"    IsChecked="{Binding FilterError}" Style="{StaticResource BarCheckBox}"/>
+                <CheckBox x:Name="cbOnlyBookmarks" Content="Nur Lesezeichen" IsChecked="{Binding OnlyBookmarks}" Style="{StaticResource BarCheckBox}"
                           Margin="6,0,12,0" ToolTip="Nur Einträge mit einem Stern anzeigen"/>
                 <Button x:Name="btResetFilter" Content="_Zurücksetzen" Style="{StaticResource BarButton}" Command="{Binding ResetFilterCommand}"
                         ToolTip="Alle Einträge zeigen, Suche und Filterfelder leeren"/>
@@ -42,13 +42,10 @@
             <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding ErrorText}" Value="">
                                 <Setter Property="Visibility" Value="Collapsed"/>
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -60,61 +57,70 @@
 
         <views:BookmarkEditor x:Name="bookmarkEditor" DockPanel.Dock="Top" Placement="Bottom" HorizontalOffset="30" Closed="BookmarkEditor_Closed"/>
 
-        <ListView x:Name="lvLog"
-                  ItemsSource="{Binding Rows}"
-                  ItemContainerStyle="{StaticResource LogRow}"
-                  AutomationProperties.Name="Protokoll"
-                  VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling"
-                  ScrollViewer.IsDeferredScrollingEnabled="True"
-                  SelectionMode="Single"
-                  IsTextSearchEnabled="False"
-                  KeyboardNavigation.TabNavigation="Local"
-                  ItemsPanel="{StaticResource LogRows}"
-                  ContextMenuOpening="LvLog_ContextMenuOpening"
-                  PreviewKeyDown="LvLog_PreviewKeyDown"
-                  SelectionChanged="LvLog_SelectionChanged"
-                    MouseDoubleClick="LvLog_MouseDoubleClick">
-            <ListView.View>
-                <GridView ColumnHeaderTemplate="{StaticResource FilterHeader}"
-                          ColumnHeaderContainerStyle="{StaticResource FilterHeaderContainer}">
-                    <GridView.ColumnHeaderContextMenu>
-                        <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened"/>
-                    </GridView.ColumnHeaderContextMenu>
-                    <GridViewColumn Header="Lesezeichen" Width="30" CellTemplate="{StaticResource StarCell}"/>
-                    <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding AddedFormatted}" Width="160"/>
-                    <GridViewColumn Header="Zeit" DisplayMemberBinding="{Binding DeviceTimeFormatted}" Width="160"/>
-                    <!-- Takes the remaining width, see LogListColumns -->
-                    <GridViewColumn x:Name="colText" Header="Text" Width="280">
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock TextTrimming="CharacterEllipsis"
-                                           helpers:SearchHighlight.Text="{Binding Text}"
-                                           helpers:SearchHighlight.Search="{Binding DataContext.HighlightText, RelativeSource={RelativeSource AncestorType=ListView}}"/>
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Daten" Width="76">
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <Button Style="{StaticResource DataLink}" Click="BtData_Click"
-                                        Visibility="{Binding HasData, Converter={StaticResource BoolToVisConverter}}"/>
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
-                    </GridViewColumn>
-                    <GridViewColumn Header="Typ" DisplayMemberBinding="{Binding EntryTypeLabel}" Width="110"/>
-                    <!-- Only if several files are open -->
-                    <GridViewColumn x:Name="colFile" Header="Datei" DisplayMemberBinding="{Binding File}" Width="140"/>
-                </GridView>
-            </ListView.View>
-            <ListView.ContextMenu>
-                <ContextMenu>
-                    <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
-                    <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
-                    <Separator/>
-                    <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
-                </ContextMenu>
-            </ListView.ContextMenu>
-        </ListView>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="2*" MinHeight="90"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="0"/>  <!-- data of the selected entry, see DataPanel -->
+            </Grid.RowDefinitions>
+            <ListView x:Name="lvLog"
+                      ItemsSource="{Binding Rows}"
+                      ItemContainerStyle="{StaticResource LogRow}"
+                      AutomationProperties.Name="Protokoll"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
+                      ScrollViewer.IsDeferredScrollingEnabled="True"
+                      SelectionMode="Single"
+                      IsTextSearchEnabled="False"
+                      KeyboardNavigation.TabNavigation="Local"
+                      ItemsPanel="{StaticResource LogRows}"
+                      ContextMenuOpening="LvLog_ContextMenuOpening"
+                      PreviewKeyDown="LvLog_PreviewKeyDown"
+                      SelectionChanged="LvLog_SelectionChanged"
+                        MouseDoubleClick="LvLog_MouseDoubleClick">
+                <ListView.View>
+                    <GridView ColumnHeaderTemplate="{StaticResource FilterHeader}"
+                              ColumnHeaderContainerStyle="{StaticResource FilterHeaderContainer}">
+                        <GridView.ColumnHeaderContextMenu>
+                            <ContextMenu x:Name="columnMenu" Opened="ColumnMenu_Opened"/>
+                        </GridView.ColumnHeaderContextMenu>
+                        <GridViewColumn Header="Lesezeichen" Width="30" CellTemplate="{StaticResource StarCell}"/>
+                        <GridViewColumn Header="Hinzugefügt" DisplayMemberBinding="{Binding AddedFormatted}" Width="160"/>
+                        <GridViewColumn Header="Zeit" DisplayMemberBinding="{Binding DeviceTimeFormatted}" Width="160"/>
+                        <!-- Takes the remaining width, see LogListColumns -->
+                        <GridViewColumn x:Name="colText" Header="Text" Width="280">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock TextTrimming="CharacterEllipsis"
+                                               helpers:SearchHighlight.Text="{Binding Text}"
+                                               helpers:SearchHighlight.Search="{Binding DataContext.HighlightText, RelativeSource={RelativeSource AncestorType=ListView}}"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Header="Daten" Width="76">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource DataLink}" Click="BtData_Click"
+                                            Visibility="{Binding HasData, Converter={StaticResource BoolToVisConverter}}"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Header="Typ" DisplayMemberBinding="{Binding EntryTypeLabel}" Width="110"/>
+                        <!-- Only if several files are open -->
+                        <GridViewColumn x:Name="colFile" Header="Datei" DisplayMemberBinding="{Binding File}" Width="140"/>
+                    </GridView>
+                </ListView.View>
+                <ListView.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem x:Name="miBookmark" Header="Lesezeichen setzen…" InputGestureText="Strg+B" Click="MiBookmark_Click"/>
+                        <MenuItem x:Name="miDeleteBookmark" Header="Lesezeichen löschen" Click="MiDeleteBookmark_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="miFilterValue" Header="Nach diesem Wert filtern" Click="MiFilterValue_Click"/>
+                    </ContextMenu>
+                </ListView.ContextMenu>
+            </ListView>
+            <GridSplitter Grid.Row="1" Style="{StaticResource DataSplitter}" Visibility="{Binding Visibility, ElementName=dataPanel}"/>
+            <views:DataPanel x:Name="dataPanel" Grid.Row="2" CurveRequested="DataPanel_CurveRequested" Closed="DataPanel_Closed"/>
+        </Grid>
     </DockPanel>
 </Window>

@@ -114,6 +114,14 @@ public static class Ui
     public static void DoubleClick(Control control) =>
         control.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
 
+    /// <summary>Announces a double click before the control itself handles it. Returns true if the program has done so.</summary>
+    public static bool PreviewDoubleClick(Control control)
+    {
+        var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Control.PreviewMouseDoubleClickEvent };
+        control.RaiseEvent(e);
+        return e.Handled;
+    }
+
     public static void MouseDown(UIElement element) =>
         element.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
 
